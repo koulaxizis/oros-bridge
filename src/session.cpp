@@ -111,18 +111,39 @@ nlohmann::json Session::command(const nlohmann::json& m) {
     return {{"ok", true}, {"plugins", list}};
   }
   if (op == "folders") return {{"ok", true}, {"defaults", Config::defaultFolders()}, {"extra", cfg_.extraFolders()}};
+  // SH-3 (security hardening, 2026-12-04): scanning a plugin folder runs
+  // the plugins in it, so a page never names a folder to add. setFolders
+  // may only take folders off the list; a new one comes from the system's
+  // folder chooser (folderPick), where the person picks it, like watched
+  // folders.
   if (op == "setFolders") {
     std::vector<std::string> f;
     if (!m.contains("extra") || !m["extra"].is_array()) return fail("bad folders");
+    auto cur = cfg_.extraFolders();
     for (auto& x : m["extra"]) {
       if (!x.is_string()) return fail("bad folder");
       auto s = x.get<std::string>();
       if (s.empty() || s.size() > 1024) return fail("bad folder");
+      if (std::find(cur.begin(), cur.end(), s) == cur.end()) return fail("new folders come from the folder chooser (folderPick)");
       f.push_back(s);
     }
     if (f.size() > 32) return fail("too many folders");
     cfg_.setExtraFolders(f);
     return {{"ok", true}};
+  }
+  if (op == "folderPick") {
+    std::string lang = m.value("lang", "en"), path, err;
+    if (lang != "el") lang = "en";
+    if (!watch::pick(lang, path, err)) return {{"ok", false}, {"code", err}, {"error", err == "busy" ? "a folder chooser is already open" : "no folder chooser on this computer"}};
+    auto cur = cfg_.extraFolders();
+    if (path.empty()) return {{"ok", true}, {"cancelled", true}, {"extra", cur}};
+    if (path.size() > 1024) return fail("bad folder");
+    if (std::find(cur.begin(), cur.end(), path) == cur.end()) {
+      if (cur.size() >= 32) return fail("too many folders");
+      cur.push_back(path);
+      cfg_.setExtraFolders(cur);
+    }
+    return {{"ok", true}, {"folder", path}, {"extra", cur}};
   }
 
   // ----- the sound card -----

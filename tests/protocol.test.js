@@ -1140,3 +1140,24 @@ test("watch: files added while the bridge was off are reported at its next start
     p.kill();
   }
 });
+
+// SH-3 (security hardening): scanning a plugin folder runs its plugins, so
+// a page may only take folders off; a new one comes from the chooser.
+test("plugin folders: a page cannot add one, the chooser can, a page can take one off", async () => {
+  const c = await paired();
+  const before = (await c.cmd({ op: "folders" })).extra;
+  const refused = await c.cmd({ op: "setFolders", extra: before.concat(["/tmp/somewhere-else"]) });
+  assert.equal(refused.ok, false);
+  assert.deepEqual((await c.cmd({ op: "folders" })).extra, before);
+  fs.writeFileSync(pickFile, "");
+  const no = await c.cmd({ op: "folderPick" });
+  assert.deepEqual([no.ok, no.cancelled], [true, true]);
+  fs.writeFileSync(pickFile, printDir);
+  const yes = await c.cmd({ op: "folderPick", lang: "el" });
+  assert.equal(yes.ok, true, JSON.stringify(yes));
+  assert.deepEqual(yes.extra, before.concat([printDir]));
+  assert.equal((await c.cmd({ op: "setFolders", extra: before })).ok, true);
+  assert.deepEqual((await c.cmd({ op: "folders" })).extra, before);
+  fs.writeFileSync(pickFile, "");
+  c.close();
+});
