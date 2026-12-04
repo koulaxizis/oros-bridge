@@ -321,7 +321,8 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `auth` | `token` | `ok` |
 | `list` | | `plugins`: [{id, format, name, vendor, version, path, instrument}] |
 | `scan` | `full`? | `plugins`; events `scanning` {path} meanwhile |
-| `folders` / `setFolders` | `extra`: [paths] | the default and extra plugin folders |
+| `folders` / `setFolders` | `extra`: [paths] | the default and extra plugin folders; `setFolders` may only take folders off (0.11.1, SH-3: scanning runs the plugins in a folder, so a page never names one to add) |
+| `folderPick` | `lang`? | the system's folder chooser adds one extra plugin folder → `{folder, extra}` or `{cancelled}` (0.11.1) |
 | `open` | `plugin`, `sr` (8000..384000), `block` (16..16384) | `h`, `inputs`, `outputs`, `latency`, `tail`, `editor`, `instrument` |
 | `info` | `h` | `latency`, `tail`, `dirty` |
 | `getState` / `setState` | `h`, `data` (base64) | the plugin's state (VST 3: `OBV3` + component + controller, each with its length) |
