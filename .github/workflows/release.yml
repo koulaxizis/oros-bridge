@@ -108,7 +108,7 @@ jobs:
               apt-get update -q
               apt-get install -y -q --no-install-recommends build-essential git ca-certificates python3-pip libx11-dev xvfb xauth
               pip3 install -q "cmake>=3.28,<4"
-              git config --global --add safe.directory '*'
+              git config --global --add safe.directory "*"
               export PATH="/opt/node/bin:$PATH"
               cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
               cmake --build build --parallel
