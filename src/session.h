@@ -30,6 +30,7 @@ private:
   nlohmann::json scanCommand(const std::string& op, const nlohmann::json& m);
   nlohmann::json castCommand(const std::string& op, const nlohmann::json& m);
   nlohmann::json watchCommand(const std::string& op, const nlohmann::json& m);
+  nlohmann::json mediaCommand(const std::string& op, const nlohmann::json& m);
   void paired();   // authed_ is now true: hear about new files
   void closeLive();   // with audioMu_ held
   void playBlock(const std::vector<uint8_t>& d);

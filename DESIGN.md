@@ -308,6 +308,48 @@ native code, so a separate program hosts them and Studio talks to it.
    in for the chooser and the printer in the tests. A USB device being plugged
    in (also in item 25) waits for its own wave.
 
+20. **Music on the home network (0.12.0).** orOS Music, source 3 (approved
+   by Chris 2026-12-05): UPnP/DLNA media servers (a NAS, Windows Media
+   Player sharing, minidlna, Kodi, Serviio, the DLNA of Plex or Jellyfin).
+   A page cannot search the network or fetch plain `http://` from an https
+   page, so the bridge does (`src/media.cpp`), with the same SSDP and HTTP
+   code as decision 18 (`src/upnp.h`, moved out of `cast.cpp` unchanged;
+   `http` takes a size and time limit, and `cut` keeps the first bytes of a
+   longer answer). `mediaServers` searches for
+   `urn:schemas-upnp-org:device:MediaServer:1` (same address rules); a
+   server needs ContentDirectory. `mediaBrowse` sends `Browse`
+   (`BrowseDirectChildren`, at most 500 a page, 2 MB, 15 s) and reads the
+   DIDL-Lite: folders (`container`: id, title, childCount) and songs
+   (`object.item.audioItem*`: title, artist or creator, album, track
+   number, the `res` the browser can play (mp3, mp4/aac, flac, ogg/opus,
+   wav, webm; else the first), its duration and size, the album art). A
+   song's and a cover's address must be `http://` on the server's own host;
+   the page never sees an address, only a key (the first 16 hex of the
+   SHA-256 of server, kind and address; at most 50000 kept, then the list
+   starts over and the page lists the folder again). `mediaRead` sends a
+   `Range` request for that key (4 MB a block, 2 MB for a cover, 20 s) and
+   answers with an `ORF1` block, like `fileRead`; a server that ignores
+   `Range` gives its start only (`norange` after it). The page keeps the
+   song in memory and plays it there: nothing is served on the network or
+   on 127.0.0.1.
+
+21. **Audio CDs (0.12.0).** orOS Music, source 5 (Chris 2026-12-05): play a
+   CD and save its tracks into orOS (`src/cd.cpp`). `cdDrives` lists the
+   drives (Windows: the letters of type `DRIVE_CDROM`; Linux: `/dev/sr0`
+   to `/dev/sr15` with the model from sysfs) and whether an audio disc is
+   in. `cdToc` gives the table of contents (Windows `IOCTL_CDROM_READ_TOC`,
+   MSF made LBA; Linux `CDROMREADTOCHDR`/`CDROMREADTOCENTRY` in LBA):
+   first and last track, lead-out, each track's start, length and whether
+   it is audio (the gap of 11400 sectors before a data session of an
+   enhanced CD is left out), which is all MusicBrainz needs for the disc
+   id. `cdRead` reads a track's raw sectors (`IOCTL_CDROM_RAW_READ` with
+   `CDDA`; `CDROMREADAUDIO`), 20 sectors a call, up to 4 MB a block, as
+   16-bit little-endian stereo PCM at 44.1 kHz in an `ORF1` block; the page
+   adds the WAV header. A drive id is only one of those names (no path a
+   page could choose); the bridge never writes, burns or ejects. One read
+   at a time. `--test-cd FILE` adds a drive `cd:test` whose disc is FILE
+   (raw PCM, three equal tracks) for the tests.
+
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
 Text messages are JSON. A command carries `op` and an optional `id`; the
@@ -354,8 +396,14 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `watchRemove` | `folder` | `removed`, `folders` |
 | `fileRead` | `key`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length`; `code` notfound, changed, toolarge, unreadable |
 | `print` | `key` | `printed`; `code` notfound, changed, noapp, failed |
+| `mediaServers` | `full`? | `servers`: [{id, name, vendor, model}] (0.12.0) |
+| `mediaBrowse` | `server`, `object`? ("0" = top), `start`?, `count`? (1..500) | `total`, `folders`: [{id, name, count?}], `songs`: [{key, title, artist?, album?, track?, duration?, mime, size?, art? (a key)}]; `code` notfound, unreachable, other |
+| `mediaRead` | `key`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length`; `code` notfound, norange, unreachable, other |
+| `cdDrives` | | `drives`: [{id, name, disc}] (0.12.0) |
+| `cdToc` | `drive` | `first`, `last`, `leadout`, `tracks`: [{n, start, sectors, audio, seconds}]; `code` nodrive, nodisc |
+| `cdRead` | `drive`, `track`, `offset`?, `length`? (1..4194304) | an `ORF1` block of PCM, then `size` (the track's bytes), `offset`, `length`; `code` nodrive, nodisc, notrack, data, unreadable |
 
-Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0)} on connect, `scanning`,
+Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0)} on connect, `scanning`,
 `fileNew` {file} (a new file in a watched folder, as in `watched`),
 `editorClosed`, `renderError` {h, seq, error}, `levels` {peaks (one per
 input channel), running, pos, live? {h, on, peak, slow, failed}}, `audioError` {offset, error} for a bad
@@ -450,6 +498,16 @@ cancelled and chosen; a folder taken off is quiet and its files unreadable;
 bad keys and ranges, and that a page cannot add a folder itself; and a second
 bridge on a saved config reports a file newer than the last look and not one
 older.
+The media tests (0.12.0) run a fake NAS (an `M-SEARCH` answer for
+MediaServer:1 given with `--test-media-server`, a description, `Browse` with
+DIDL-Lite and a song that honours `Range`): a TV is not listed, the folders
+and the one playable song come back with keys and no address (a song on
+another host and a film are left out), the song comes back byte for byte in
+blocks, a cover too, a server that ignores `Range` gives its start and then
+`norange`, and bad keys and ranges are refused. The CD test reads a test
+disc (`--test-cd`): its table of contents, a track from inside a sector, the
+end of a track, and drive names that are not drives are refused. Real
+drives (Windows and Linux ioctls) are tested by hand.
 `tests/update.test.js` runs a copy of the bridge against a local stand-in
 for GitHub: older, equal, newer and prerelease tags; an update that replaces
 the copy (Windows: the exe and the ASIO module, the old ones kept as `.old`;

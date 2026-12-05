@@ -159,6 +159,16 @@ Windows and CUPS (`lp`) on Linux. On Linux without the bridge's window (orOS
 Portable, orOS USB) the chooser is zenity, kdialog or yad, if one is
 installed.
 
+### Music from your home network and from CDs (0.12.0)
+
+orOS Music can play the music on a media server in your home (a NAS,
+Windows Media Player sharing, minidlna, Kodi, Serviio, or the DLNA of Plex
+or Jellyfin): the bridge finds the servers, lists their folders and songs,
+and brings a song to Music, which plays it. It also plays an audio CD in
+this computer's drive and saves its tracks into orOS (Music finds the
+disc's names on MusicBrainz). Windows may ask once whether the bridge may
+use the private network.
+
 ## Safety
 
 - It listens on `127.0.0.1` only, so other computers cannot reach it.
@@ -172,6 +182,10 @@ installed.
 - TVs on the network: the bridge looks for them only when a paired page
   asks, talks only to devices that answered at a home network address, sends
   only http(s) stream addresses, and serves nothing to the network.
+- Media servers: the bridge looks for them only when a paired page asks,
+  reads only songs and covers a server listed at its own home network
+  address, and the page never names an address. CDs are only read: never
+  written, burned or ejected.
 - Watched folders: only you add a folder, here on this computer. A paired
   page hears about new files in those folders and can read or print only a
   file the bridge told it about, while it is still the same file directly in
