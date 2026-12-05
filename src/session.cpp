@@ -6,6 +6,8 @@
 #include <thread>
 #include "base64.h"
 #include "cast.h"
+#include "cd.h"
+#include "media.h"
 #include "editor.h"
 #include "mainloop.h"
 #include "scan.h"
@@ -16,7 +18,8 @@ namespace ob {
 
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
-                          {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true}};
+                          {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
+                          {"media", true}, {"cd", true}};
   conn_.sendText(hello.dump());
 }
 
@@ -152,6 +155,7 @@ nlohmann::json Session::command(const nlohmann::json& m) {
   if (op == "scanners" || op == "scanStart" || op == "scanCancel") return scanCommand(op, m);
   if (op == "renderers" || op.rfind("cast", 0) == 0 || op == "bluetoothSettings") return castCommand(op, m);
   if (op.rfind("watch", 0) == 0 || op == "fileRead" || op == "print") return watchCommand(op, m);
+  if (op.rfind("media", 0) == 0 || op.rfind("cd", 0) == 0) return mediaCommand(op, m);
 
   // ----- open plugins -----
   if (op == "open") {
@@ -675,6 +679,84 @@ nlohmann::json Session::castCommand(const std::string& op, const nlohmann::json&
     nlohmann::json out = {{"ok", true}, {"state", state}};
     if (vol >= 0) out["volume"] = vol;
     return out;
+  }
+  return fail("unknown op");
+}
+
+// "ORF1" | u32 offset | u32 length | bytes (as fileRead)
+static std::vector<uint8_t> orf1(uint64_t off, const std::vector<uint8_t>& data) {
+  std::vector<uint8_t> b(12 + data.size());
+  std::memcpy(b.data(), "ORF1", 4);
+  uint32_t o32 = uint32_t(off), n32 = uint32_t(data.size());
+  for (int i = 0; i < 4; i++) { b[4 + i] = uint8_t(o32 >> (8 * i)); b[8 + i] = uint8_t(n32 >> (8 * i)); }
+  if (!data.empty()) std::memcpy(b.data() + 12, data.data(), data.size());
+  return b;
+}
+
+// Music on the network and audio CDs (0.12.0): media servers found by
+// SSDP, their folders, a song's bytes by the key the listing gave; the CD
+// drives, a disc's table of contents and a track's sound.
+nlohmann::json Session::mediaCommand(const std::string& op, const nlohmann::json& m) {
+  auto range = [&](uint32_t max, double& off, double& len) {
+    off = m.contains("offset") && m["offset"].is_number() ? m["offset"].get<double>() : 0.0;
+    len = m.contains("length") && m["length"].is_number() ? m["length"].get<double>() : double(max);
+    return off >= 0 && off <= 4294967295.0 && len >= 1 && len <= max;
+  };
+  if (op == "mediaServers") {
+    auto list = nlohmann::json::array();
+    for (auto& s : media::servers(m.value("full", false))) list.push_back(media::toJson(s));
+    return {{"ok", true}, {"servers", list}};
+  }
+  if (op == "mediaBrowse") {
+    if (!m.contains("server") || !m["server"].is_string() || m["server"].get<std::string>().size() > 256) return fail("bad server");
+    std::string obj = m.contains("object") && m["object"].is_string() ? m["object"].get<std::string>() : "0";
+    if (obj.empty() || obj.size() > 1000 || obj.find_first_of("\r\n") != std::string::npos) return fail("bad object");
+    double start = m.value("start", 0.0), count = m.value("count", 200.0);
+    if (!(start >= 0 && start <= 1e6) || !(count >= 1 && count <= 500)) return fail("bad range");
+    cast::Error err;
+    nlohmann::json out;
+    if (!media::browse(m["server"], obj, int(start), int(count), out, err)) return {{"ok", false}, {"code", err.code}, {"error", err.text}};
+    out["ok"] = true;
+    return out;
+  }
+  if (op == "mediaRead") {
+    if (!m.contains("key") || !m["key"].is_string()) return fail("bad key");
+    std::string key = m["key"];
+    if (key.size() != 16 || key.find_first_not_of("0123456789abcdef") != std::string::npos) return fail("bad key");
+    double off, len;
+    if (!range(media::kMaxChunk, off, len)) return fail("bad range");
+    std::vector<uint8_t> data;
+    uint64_t size = 0;
+    cast::Error err;
+    if (!media::read(key, uint64_t(off), uint32_t(len), data, size, err)) return {{"ok", false}, {"code", err.code}, {"error", err.text}};
+    conn_.sendBinary(orf1(uint64_t(off), data));
+    return {{"ok", true}, {"size", size}, {"offset", uint32_t(off)}, {"length", uint32_t(data.size())}};
+  }
+  if (op == "cdDrives") {
+    auto list = nlohmann::json::array();
+    for (auto& d : cd::drives()) list.push_back({{"id", d.id}, {"name", d.name}, {"disc", d.disc}});
+    return {{"ok", true}, {"drives", list}};
+  }
+  if (!m.contains("drive") || !m["drive"].is_string() || m["drive"].get<std::string>().size() > 64) return fail("bad drive");
+  std::string drive = m["drive"], err;
+  if (op == "cdToc") {
+    cd::Disc d;
+    if (!cd::toc(drive, d, err)) return {{"ok", false}, {"code", err}, {"error", "no audio disc: " + err}};
+    nlohmann::json out = cd::toJson(d);
+    out["ok"] = true;
+    return out;
+  }
+  if (op == "cdRead") {
+    if (!m.contains("track") || !m["track"].is_number_integer()) return fail("bad track");
+    int track = m["track"];
+    if (track < 1 || track > 99) return fail("bad track");
+    double off, len;
+    if (!range(cd::kMaxChunk, off, len)) return fail("bad range");
+    std::vector<uint8_t> data;
+    uint64_t size = 0;
+    if (!cd::read(drive, track, uint64_t(off), uint32_t(len), data, size, err)) return {{"ok", false}, {"code", err}, {"error", "the track cannot be read: " + err}};
+    conn_.sendBinary(orf1(uint64_t(off), data));
+    return {{"ok", true}, {"size", size}, {"offset", uint32_t(off)}, {"length", uint32_t(data.size())}};
   }
   return fail("unknown op");
 }

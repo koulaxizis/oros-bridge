@@ -9,6 +9,8 @@
 #include <thread>
 #include "audio.h"
 #include "cast.h"
+#include "cd.h"
+#include "media.h"
 #include "midi.h"
 #include "config.h"
 #include "gui.h"
@@ -40,6 +42,8 @@ static const char* kUsage =
     "  --test-audio                also offer a loopback sound card (tests)\n"
     "  --test-scanner              also offer a test scanner (tests)\n"
     "  --test-renderer HOST:PORT   also search for TVs at this address (tests)\n"
+    "  --test-media-server HOST:PORT  also search for media servers there (tests)\n"
+    "  --test-cd FILE              a test CD drive whose disc is FILE, raw PCM (tests)\n"
     "  --test-print DIR            printing copies the file into DIR (tests)\n"
     "  --test-pick FILE            the folder chooser answers the folder FILE names (tests)\n"
     "  --audio-module PATH         also offer the sound system in this library\n"
@@ -141,6 +145,8 @@ int main(int argc, char** argv) {
     else if (a == "--scanners") scannersOnly = true;
     else if (a == "--test-scanner") enableTestScanner();
     else if (a == "--test-renderer") cast::addTestTarget(next());
+    else if (a == "--test-media-server") media::addTestTarget(next());
+    else if (a == "--test-cd") cd::setTestDisc(next());
     else if (a == "--watch") watchDirs.push_back(next());
     else if (a == "--test-print") watch::setTestPrintDir(next());
     else if (a == "--test-pick") watch::setPickTest(next());

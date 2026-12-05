@@ -1,6 +1,7 @@
 // TVs and speakers on the home network (0.10.0): SSDP search, UPnP device
 // description, AVTransport and RenderingControl over SOAP. See cast.h.
 #include "cast.h"
+#include "upnp.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -38,16 +39,19 @@ namespace ob {
 namespace cast {
 
 namespace {
+std::mutex mu;
+std::vector<Renderer> kept;
+bool searched = false;
+std::vector<std::string> testTargets;
+}  // namespace
+
+// Shared with the media servers (media.cpp, 0.12.0): see upnp.h.
+namespace net {
 
 constexpr size_t kMaxBody = 512 * 1024;    // a description or a SOAP answer
 constexpr int kIoMs = 3000;                 // per HTTP request
 constexpr int kSearchMs = 2500;             // the SSDP search
 constexpr size_t kMaxRenderers = 64;
-
-std::mutex mu;
-std::vector<Renderer> kept;
-bool searched = false;
-std::vector<std::string> testTargets;
 
 void netInit() {
 #ifdef _WIN32
@@ -105,13 +109,6 @@ std::string clean(const std::string& s, size_t n) {
   return o;
 }
 
-struct Url {
-  std::string host;
-  int port = 80;
-  std::string path = "/";
-};
-
-// http://a.b.c.d[:port][/path] only; the host must be an IPv4 address.
 bool parseUrl(const std::string& u, Url& out) {
   if (u.size() > 2048 || lower(u.substr(0, 7)) != "http://") return false;
   std::string rest = u.substr(7);
@@ -177,12 +174,6 @@ long long nowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-struct Answer {
-  int status = 0;
-  std::string headers;   // lower case
-  std::string body;
-};
-
 std::string dechunk(const std::string& b) {
   std::string o;
   size_t i = 0;
@@ -201,7 +192,7 @@ std::string dechunk(const std::string& b) {
 
 // One HTTP/1.1 request, Connection: close, to a private IPv4 address.
 bool http(const Url& u, const std::string& method, const std::string& extraHeaders, const std::string& body,
-          Answer& out, Error& err) {
+          Answer& out, Error& err, size_t maxBody, int ioMs, bool cut) {
   netInit();
   if (!privateIPv4(u.host)) { err = {"refused", "not a home network address"}; return false; }
   sockaddr_in a{};
@@ -211,10 +202,10 @@ bool http(const Url& u, const std::string& method, const std::string& extraHeade
   sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == BAD_SOCK) { err = {"other", "no socket"}; return false; }
   setBlocking(s, false);
-  long long end = nowMs() + kIoMs;
+  long long end = nowMs() + ioMs;
   int c = connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a);
   if (c != 0) {
-    if (!waitSock(s, true, kIoMs)) { CLOSESOCK(s); err = {"unreachable", "the device does not answer"}; return false; }
+    if (!waitSock(s, true, std::min(ioMs, kIoMs))) { CLOSESOCK(s); err = {"unreachable", "the device does not answer"}; return false; }
     int e = 0;
     socklen_t el = sizeof e;
     getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&e), &el);
@@ -240,7 +231,10 @@ bool http(const Url& u, const std::string& method, const std::string& extraHeade
     int n = recv(s, buf, sizeof buf, 0);
     if (n <= 0) break;
     data.append(buf, size_t(n));
-    if (data.size() > kMaxBody + 16384) { CLOSESOCK(s); err = {"other", "the answer is too long"}; return false; }
+    if (data.size() > maxBody + 16384) {
+      if (cut) break;   // the first maxBody bytes are enough (a server that ignores Range)
+      CLOSESOCK(s); err = {"other", "the answer is too long"}; return false;
+    }
     size_t he = data.find("\r\n\r\n");
     if (he != std::string::npos) {   // done once Content-Length bytes are in
       std::string h = lower(data.substr(0, he));
@@ -260,8 +254,15 @@ bool http(const Url& u, const std::string& method, const std::string& extraHeade
     size_t n = std::strtoull(out.headers.c_str() + cl + 17, nullptr, 10);
     if (out.body.size() > n) out.body.resize(n);
   }
-  if (out.body.size() > kMaxBody) { err = {"other", "the answer is too long"}; return false; }
+  if (out.body.size() > maxBody) {
+    if (!cut) { err = {"other", "the answer is too long"}; return false; }
+    out.body.resize(maxBody);
+  }
   return true;
+}
+bool http(const Url& u, const std::string& method, const std::string& extraHeaders, const std::string& body,
+          Answer& out, Error& err) {
+  return http(u, method, extraHeaders, body, out, err, kMaxBody, kIoMs, false);
 }
 
 // The value of one header in an SSDP answer, any case.
@@ -274,7 +275,7 @@ std::string header(const std::string& msg, const std::string& name) {
   return trim(msg.substr(p, e == std::string::npos ? std::string::npos : e - p));
 }
 
-std::vector<std::string> ssdpSearch() {
+std::vector<std::string> ssdpSearch(const std::string& st) {
   netInit();
   std::vector<std::string> locations;
   sock_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -287,7 +288,7 @@ std::vector<std::string> ssdpSearch() {
   setsockopt(s, IPPROTO_IP, IP_MULTICAST_TTL, reinterpret_cast<const char*>(&ttl), sizeof ttl);
   const std::string msg =
       "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
-      "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\nUSER-AGENT: orOS-Bridge/" OROS_BRIDGE_VERSION " UPnP/1.0\r\n\r\n";
+      "ST: " + st + "\r\nUSER-AGENT: orOS-Bridge/" OROS_BRIDGE_VERSION " UPnP/1.0\r\n\r\n";
   std::vector<sockaddr_in> to;
   sockaddr_in mc{};
   mc.sin_family = AF_INET;
@@ -330,6 +331,11 @@ std::string safeId(const std::string& s) {
     if (std::isalnum((unsigned char)c) || c == ':' || c == '.' || c == '_' || c == '-') o += c;
   return o.substr(0, 200);
 }
+
+}  // namespace net
+
+namespace {
+using namespace net;
 
 // Reads one description; true when it is a renderer with AVTransport.
 bool describe(const std::string& location, Renderer& r) {
@@ -470,7 +476,7 @@ std::vector<Renderer> renderers(bool full) {
     if (searched && !full) return kept;
   }
   std::vector<Renderer> found;
-  for (auto& loc : ssdpSearch()) {
+  for (auto& loc : ssdpSearch("urn:schemas-upnp-org:device:MediaRenderer:1")) {
     Renderer r;
     if (!describe(loc, r)) continue;
     bool dup = false;

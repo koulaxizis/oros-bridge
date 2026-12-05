@@ -103,6 +103,75 @@ async function startFakeTv() {
   return udp.address().port;
 }
 
+// ---- a fake media server (0.12.0): SSDP for MediaServer:1, a description
+// with ContentDirectory, Browse answers in DIDL-Lite, songs with Range ----
+const nas = { searches: 0, browses: [], song: Buffer.alloc(0), noRange: false };
+const CDS = "urn:schemas-upnp-org:service:ContentDirectory:1";
+const xesc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+async function startFakeNas() {
+  nas.song = Buffer.from(Array.from({ length: 300000 }, (_, i) => (i * 7) & 255));
+  const srv = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => { body += d; });
+    req.on("end", () => {
+      const p = srv.address().port, base = "http://127.0.0.1:" + p;
+      if (req.method === "GET" && req.url === "/nas/desc.xml") {
+        res.writeHead(200, { "Content-Type": "text/xml" });
+        res.end('<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>' +
+          "<deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType><friendlyName>Home NAS</friendlyName>" +
+          "<manufacturer>Test</manufacturer><modelName>DLNA 1</modelName><UDN>uuid:test-nas</UDN><serviceList>" +
+          "<service><serviceType>" + CDS + "</serviceType><controlURL>/nas/cds</controlURL></service></serviceList></device></root>");
+        return;
+      }
+      if (req.method === "POST" && req.url === "/nas/cds") {
+        const obj = unxml(tag(body, "ObjectID") || "");
+        nas.browses.push(obj);
+        let didl = "";
+        if (obj === "0") didl = '<container id="music" parentID="0" childCount="2"><dc:title>Music &amp; more</dc:title><upnp:class>object.container</upnp:class></container>';
+        else if (obj === "music") didl =
+          '<item id="s1" parentID="music"><dc:title>Σαν μαγεμένο</dc:title><upnp:artist>Μάλαμας</upnp:artist><upnp:album>Live</upnp:album>' +
+          "<upnp:originalTrackNumber>3</upnp:originalTrackNumber><upnp:class>object.item.audioItem.musicTrack</upnp:class>" +
+          "<upnp:albumArtURI>" + base + "/nas/art.jpg</upnp:albumArtURI>" +
+          '<res protocolInfo="http-get:*:audio/L16;rate=44100:*">' + base + "/nas/pcm</res>" +
+          '<res protocolInfo="http-get:*:audio/mpeg:DLNA.ORG_PN=MP3" size="300000" duration="0:04:05.000">' + base + "/nas/song.mp3</res></item>" +
+          '<item id="s2" parentID="music"><dc:title>Elsewhere</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class>' +
+          '<res protocolInfo="http-get:*:audio/mpeg:*">http://8.8.8.8/x.mp3</res></item>' +
+          '<item id="v1" parentID="music"><dc:title>A film</dc:title><upnp:class>object.item.videoItem</upnp:class>' +
+          '<res protocolInfo="http-get:*:video/mp4:*">' + base + "/nas/film.mp4</res></item>";
+        else { res.writeHead(500); res.end("<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>701</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>"); return; }
+        const n = (didl.match(/<(item|container) /g) || []).length;
+        return soapAnswer(res, "Browse", CDS, "<Result>" + xesc('<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">' + didl + "</DIDL-Lite>") +
+          "</Result><NumberReturned>" + n + "</NumberReturned><TotalMatches>" + n + "</TotalMatches><UpdateID>1</UpdateID>");
+      }
+      if (req.method === "GET" && req.url === "/nas/song.mp3") {
+        const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range || "");
+        if (!m || nas.noRange) { res.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": nas.song.length }); res.end(nas.song); return; }
+        const a = +m[1], b = Math.min(+m[2], nas.song.length - 1);
+        if (a >= nas.song.length) { res.writeHead(416, { "Content-Range": "bytes */" + nas.song.length }); res.end(); return; }
+        res.writeHead(206, { "Content-Type": "audio/mpeg", "Content-Range": "bytes " + a + "-" + b + "/" + nas.song.length, "Content-Length": b - a + 1 });
+        res.end(nas.song.slice(a, b + 1));
+        return;
+      }
+      if (req.method === "GET" && req.url === "/nas/art.jpg") { res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": 4 }); res.end("JPEG"); return; }
+      res.writeHead(404); res.end();
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  srv.unref();
+  const hp = srv.address().port;
+  const udp = dgram.createSocket("udp4");
+  udp.on("message", (msg, rinfo) => {
+    const t = msg.toString();
+    if (!/^M-SEARCH \* HTTP\/1\.1/.test(t) || !/ST: urn:schemas-upnp-org:device:MediaServer:1/.test(t)) return;
+    nas.searches++;
+    udp.send("HTTP/1.1 200 OK\r\nLOCATION: http://127.0.0.1:" + hp + "/nas/desc.xml\r\nST: urn:schemas-upnp-org:device:MediaServer:1\r\nUSN: y\r\n\r\n", rinfo.port, rinfo.address);
+  });
+  await new Promise((r) => udp.bind(0, "127.0.0.1", r));
+  udp.unref();
+  return udp.address().port;
+}
+let cdFile;
+
 test.before(async () => {
   assert.ok(BRIDGE && PLUGINS, "set OROS_BRIDGE and OROS_TEST_PLUGINS");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oros-bridge-"));
@@ -111,6 +180,13 @@ test.before(async () => {
   const args = ["--console", "--port", "0", "--config-dir", dir, "--allow-origin", ORIGIN, "--test-audio", "--test-scanner", "--code-file", codeFile];
   if (process.env.OROS_TEST_AUDIO_MODULE) args.push("--audio-module", process.env.OROS_TEST_AUDIO_MODULE);
   args.push("--test-renderer", "127.0.0.1:" + (await startFakeTv()));
+  args.push("--test-media-server", "127.0.0.1:" + (await startFakeNas()));
+  // a test disc: 3 tracks of raw PCM, each sector numbered in its first bytes
+  cdFile = path.join(dir, "disc.pcm");
+  const sectors = 3 * 40, disc = Buffer.alloc(sectors * 2352);
+  for (let i = 0; i < sectors; i++) disc.writeUInt32LE(i, i * 2352);
+  fs.writeFileSync(cdFile, disc);
+  args.push("--test-cd", cdFile);
   // watched folders: A from the start (old.pdf there before is never reported), B chosen later
   watchA = path.join(dir, "watch A"); watchB = path.join(dir, "watch-b"); printDir = path.join(dir, "printed");
   pickFile = path.join(dir, "pick.txt");
@@ -1159,5 +1235,102 @@ test("plugin folders: a page cannot add one, the chooser can, a page can take on
   assert.equal((await c.cmd({ op: "setFolders", extra: before })).ok, true);
   assert.deepEqual((await c.cmd({ op: "folders" })).extra, before);
   fs.writeFileSync(pickFile, "");
+  c.close();
+});
+
+// ---- music on the network and audio CDs (0.12.0) ----
+async function readBlocks(c, o) {
+  const id = (c.id = (c.id || 0) + 1);
+  c.send(JSON.stringify(Object.assign({ id }, o)), 1);
+  let bin = null;
+  for (;;) {
+    const m = await c.next();
+    if (Buffer.isBuffer(m)) bin = m;
+    else if (m && m.id === id) return { r: m, bin };
+  }
+}
+
+test("media: hello says so, the fake NAS is found, its folders and songs listed", async () => {
+  const c = await Client.open();
+  const hello = await c.next();
+  assert.equal(hello.media, true);
+  assert.equal(hello.cd, true);
+  for (const op of ["mediaServers", "mediaBrowse", "mediaRead", "cdDrives", "cdToc", "cdRead"]) assert.equal((await c.cmd({ op })).error, "not paired", op);
+  assert.equal((await c.cmd({ op: "auth", token })).ok, true);
+  const r = await c.cmd({ op: "mediaServers", full: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(nas.searches >= 1);
+  assert.deepEqual(r.servers.filter((s) => s.id === "upnp:test-nas"), [{ id: "upnp:test-nas", name: "Home NAS", vendor: "Test", model: "DLNA 1" }]);
+  assert.ok(!r.servers.some((s) => s.id === "upnp:test-tv"), "a TV is not a media server");
+  const top = await c.cmd({ op: "mediaBrowse", server: "upnp:test-nas" });
+  assert.deepEqual(top.folders, [{ id: "music", name: "Music & more", count: 2 }]);
+  const f = await c.cmd({ op: "mediaBrowse", server: "upnp:test-nas", object: "music" });
+  assert.equal(f.ok, true, JSON.stringify(f));
+  assert.equal(f.songs.length, 1, "a song on another host and a film are left out");
+  const s = f.songs[0];
+  assert.equal(s.title, "Σαν μαγεμένο"); assert.equal(s.artist, "Μάλαμας"); assert.equal(s.album, "Live");
+  assert.equal(s.track, 3); assert.equal(s.duration, 245); assert.equal(s.mime, "audio/mpeg"); assert.equal(s.size, 300000);
+  assert.match(s.key, /^[0-9a-f]{16}$/); assert.match(s.art, /^[0-9a-f]{16}$/);
+  assert.ok(!JSON.stringify(f).includes("127.0.0.1"), "no address reaches the page");
+  assert.equal((await c.cmd({ op: "mediaBrowse", server: "upnp:test-nas", object: "nope" })).code, "notfound");
+  assert.equal((await c.cmd({ op: "mediaBrowse", server: "upnp:nothing" })).code, "notfound");
+  c.close();
+});
+
+test("media: a song comes in blocks with Range; a cover; bad keys are refused", async () => {
+  const c = await paired();
+  const f = await c.cmd({ op: "mediaBrowse", server: "upnp:test-nas", object: "music" });
+  const key = f.songs[0].key, parts = [];
+  for (let off = 0; ; ) {
+    const { r, bin } = await readBlocks(c, { op: "mediaRead", key, offset: off, length: 100000 });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.size, 300000);
+    assert.equal(bin.slice(0, 4).toString(), "ORF1");
+    assert.equal(bin.readUInt32LE(4), off);
+    parts.push(bin.slice(12));
+    off += r.length;
+    if (off >= r.size || !r.length) break;
+  }
+  assert.ok(Buffer.concat(parts).equals(nas.song), "the whole song, byte for byte");
+  const art = await readBlocks(c, { op: "mediaRead", key: f.songs[0].art });
+  assert.equal(art.bin.slice(12).toString(), "JPEG");
+  // a server that ignores Range: the start only
+  nas.noRange = true;
+  const first = await readBlocks(c, { op: "mediaRead", key, offset: 0, length: 1000 });
+  assert.equal(first.r.ok, true); assert.equal(first.r.length, 1000); assert.equal(first.r.size, 300000);
+  assert.equal((await c.cmd({ op: "mediaRead", key, offset: 1000, length: 1000 })).code, "norange");
+  nas.noRange = false;
+  assert.equal((await c.cmd({ op: "mediaRead", key: "0123456789abcdef" })).code, "notfound");
+  for (const bad of [{ key: "x" }, { key, length: 0 }, { key, length: 5 * 1024 * 1024 }, { key, offset: -1 }]) {
+    assert.equal((await c.cmd(Object.assign({ op: "mediaRead" }, bad))).ok, false, JSON.stringify(bad));
+  }
+  c.close();
+});
+
+test("cd: the test drive, its table of contents and a track's sound", async () => {
+  const c = await paired();
+  const d = await c.cmd({ op: "cdDrives" });
+  assert.equal(d.ok, true);
+  assert.deepEqual(d.drives.find((x) => x.id === "cd:test"), { id: "cd:test", name: "Test drive", disc: true });
+  const t = await c.cmd({ op: "cdToc", drive: "cd:test" });
+  assert.equal(t.ok, true, JSON.stringify(t));
+  assert.equal(t.first, 1); assert.equal(t.last, 3); assert.equal(t.leadout, 120);
+  assert.deepEqual(t.tracks.map((x) => [x.n, x.start, x.sectors, x.audio]), [[1, 0, 40, true], [2, 40, 40, true], [3, 80, 40, true]]);
+  // track 2 from its 5th sector, a part of a sector in
+  const off = 4 * 2352 + 100;
+  const { r, bin } = await readBlocks(c, { op: "cdRead", drive: "cd:test", track: 2, offset: off, length: 2352 * 2 });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.size, 40 * 2352);
+  const pcm = bin.slice(12);
+  assert.equal(pcm.length, 2352 * 2);
+  assert.equal(pcm.readUInt32LE(2352 - 100), 45, "the next sector is disc sector 45");
+  const end = await readBlocks(c, { op: "cdRead", drive: "cd:test", track: 3, offset: 40 * 2352 - 10, length: 1000 });
+  assert.equal(end.r.length, 10, "not past the track's end");
+  assert.equal((await c.cmd({ op: "cdRead", drive: "cd:test", track: 4 })).code, "notrack");
+  for (const drive of ["cd:/etc/passwd", "cd:../x", "cd:Z:", "x"]) {
+    const bad = await c.cmd({ op: "cdToc", drive });
+    assert.equal(bad.ok, false, drive);
+  }
+  assert.equal((await c.cmd({ op: "cdRead", drive: "cd:test", track: 1.5 })).ok, false);
   c.close();
 });
