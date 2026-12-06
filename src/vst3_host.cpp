@@ -1,5 +1,9 @@
 // Hosting VST 3 plugins (Steinberg VST 3 SDK 3.8.1, MIT).
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -10,6 +14,7 @@
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
@@ -17,6 +22,8 @@
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 #include "public.sdk/source/vst/hosting/plugprovider.h"
 #include "public.sdk/source/vst/hosting/processdata.h"
+#include "public.sdk/source/vst/utility/stringconvert.h"
+#include "public.sdk/source/vst/vstpresetfile.h"
 #include "editor.h"
 #include "mainloop.h"
 #include "plugin.h"
@@ -41,6 +48,32 @@ bool isInstrument(const VST3::Hosting::ClassInfo& ci) {
   for (auto& s : ci.subCategories())
     if (s == "Instrument" || s.rfind("Instrument|", 0) == 0) return true;
   return ci.subCategoriesString().find("Instrument") != std::string::npos;
+}
+
+namespace fs = std::filesystem;
+// where VST 3 preset files live (Steinberg's "VST 3 Preset Format"):
+// <root>/<vendor>/<plugin name>/**/*.vstpreset
+std::vector<fs::path> presetRoots() {
+  std::vector<fs::path> r;
+  auto env = [&](const char* k, const char* tail) {
+#ifdef _WIN32
+    std::wstring wk(k, k + std::strlen(k));   // the names are ASCII; the values may not be
+    if (const wchar_t* v = _wgetenv(wk.c_str())) if (*v) r.push_back(fs::path(v) / fs::u8path(tail));
+#else
+    if (const char* v = std::getenv(k)) if (*v) r.push_back(fs::u8path(v) / fs::u8path(tail));
+#endif
+  };
+#ifdef _WIN32
+  env("USERPROFILE", "Documents/VST3 Presets");
+  env("APPDATA", "VST3 Presets");
+  env("PROGRAMDATA", "VST3 Presets");
+#else
+  env("HOME", ".vst3/presets");
+  r.push_back("/usr/share/vst3/presets");
+  r.push_back("/usr/local/share/vst3/presets");
+#endif
+  env("OROS_BRIDGE_VST3_PRESETS", "");   // the tests' own folder
+  return r;
 }
 
 // Knob turns in the plugin's window reach the audio side through the host.
@@ -150,6 +183,14 @@ public:
   IPtr<IPlugView> view;
   std::unique_ptr<EditorWindow> win;
   std::function<void()> onEditorClosed;
+  PluginInfo pinfo;
+  // presets: a program of the program-change parameter, or a .vstpreset file
+  struct Preset { std::string name, group; int32 program = -1; std::string file; };
+  std::vector<Preset> presetList;
+  bool presetsRead = false;
+  ParamID programParam = 0;
+  int32 programSteps = 0;
+  VST3::UID classUid;
 
   ~Vst3Plugin() override {
     closeEditor();
@@ -179,6 +220,7 @@ public:
 
   bool load(const PluginInfo& info, std::string& err) {
     hostApp();
+    pinfo = info;
     module = VST3::Hosting::Module::create(info.path, err);
     if (!module) return false;
     auto factory = module->getFactory();
@@ -186,6 +228,7 @@ public:
     std::string uid = info.id.substr(5);   // after "vst3:"
     for (auto& ci : factory.classInfos()) {
       if (ci.category() != kVstAudioEffectClass || ci.ID().toString() != uid) continue;
+      classUid = ci.ID();
       provider = owned(new PlugProvider(factory, ci, true));
       if (!provider->initialize()) { provider = nullptr; err = "the plugin did not start"; return false; }
       break;
@@ -415,6 +458,104 @@ public:
     onEditorClosed = nullptr;
   }
   bool dirty() override { return handler.dirty; }
+
+  void readPrograms() {
+    if (!controller) return;
+    int32 n = controller->getParameterCount();
+    for (int32 i = 0; i < n; i++) {
+      ParameterInfo pi{};
+      if (controller->getParameterInfo(i, pi) != kResultOk) continue;
+      if (!(pi.flags & ParameterInfo::kIsProgramChange) || pi.stepCount < 1) continue;
+      programParam = pi.id;
+      programSteps = pi.stepCount;
+      // the names: the program list of the parameter's unit, else the parameter's own text
+      FUnknownPtr<IUnitInfo> units(controller);
+      ProgramListID list = kNoProgramListId;
+      std::string group;
+      if (units) {
+        for (int32 u = 0; u < units->getUnitCount(); u++) {
+          UnitInfo ui{};
+          if (units->getUnitInfo(u, ui) == kResultOk && ui.id == pi.unitId) { list = ui.programListId; break; }
+        }
+        for (int32 l = 0; list != kNoProgramListId && l < units->getProgramListCount(); l++) {
+          ProgramListInfo li{};
+          if (units->getProgramListInfo(l, li) == kResultOk && li.id == list) { group = VST3::StringConvert::convert(li.name); break; }
+        }
+      }
+      for (int32 k = 0; k <= pi.stepCount && presetList.size() < kMaxPresets; k++) {
+        std::string name;
+        String128 s{};
+        if (list != kNoProgramListId && units && units->getProgramName(list, k, s) == kResultOk) name = VST3::StringConvert::convert(s);
+        if (name.empty() && controller->getParamStringByValue(pi.id, double(k) / pi.stepCount, s) == kResultOk)
+          name = VST3::StringConvert::convert(s);
+        if (name.empty()) name = "Program " + std::to_string(k + 1);
+        Preset p;
+        p.name = name;
+        p.group = group;
+        p.program = k;
+        presetList.push_back(p);
+      }
+      return;   // one program parameter is the plugin's list
+    }
+  }
+  void readFiles() {
+    std::error_code ec;
+    size_t seen = 0;
+    for (auto& root : presetRoots()) {
+      fs::path dir = root / fs::u8path(pinfo.vendor) / fs::u8path(pinfo.name);
+      if (!fs::is_directory(dir, ec)) continue;
+      std::vector<std::pair<std::string, std::string>> found;   // group, path
+      for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
+           !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (++seen > 50000 || it.depth() > 8) break;
+        if (!it->is_regular_file(ec) || it->path().extension() != ".vstpreset") continue;
+        auto rel = it->path().parent_path().lexically_relative(dir).u8string();
+        found.emplace_back(rel == "." ? "" : std::string(rel.begin(), rel.end()), it->path().u8string());
+      }
+      std::sort(found.begin(), found.end());
+      for (auto& f : found) {
+        if (presetList.size() >= kMaxPresets) return;
+        Preset p;
+        p.name = fs::u8path(f.second).stem().u8string();
+        p.group = f.first;
+        std::replace(p.group.begin(), p.group.end(), '\\', '/');
+        p.file = f.second;
+        presetList.push_back(p);
+      }
+    }
+  }
+  std::vector<PresetInfo> presets() override {
+    if (!presetsRead) {
+      presetsRead = true;
+      readPrograms();
+      readFiles();
+    }
+    std::vector<PresetInfo> out;
+    for (auto& p : presetList) out.push_back({p.name, p.group});
+    return out;
+  }
+  bool loadPreset(size_t i, std::string& err) override {
+    presets();
+    if (i >= presetList.size()) { err = "no such preset"; return false; }
+    auto& p = presetList[i];
+    if (p.program >= 0) {
+      ParamValue v = double(p.program) / programSteps;
+      if (controller) controller->setParamNormalized(programParam, v);
+      std::lock_guard<std::mutex> g(handler.mu);
+      handler.pending.emplace_back(programParam, v);   // reaches the audio side with the next block
+      return true;
+    }
+    std::ifstream f(fs::u8path(p.file), std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (!f.good() && !f.eof()) bytes.clear();
+    if (bytes.empty() || bytes.size() > (64u << 20)) { err = "the preset file could not be read"; return false; }
+    MemoryStream s(bytes.data(), TSize(bytes.size()));
+    if (!PresetFile::loadPreset(&s, FUID::fromTUID(classUid.data()), component, controller)) {
+      err = "the plugin refused the preset";
+      return false;
+    }
+    return true;
+  }
 };
 }
 

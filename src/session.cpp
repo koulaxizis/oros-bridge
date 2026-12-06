@@ -19,7 +19,7 @@ namespace ob {
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
                           {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
-                          {"media", true}, {"cd", true}};
+                          {"media", true}, {"cd", true}, {"presets", true}};
   conn_.sendText(hello.dump());
 }
 
@@ -225,6 +225,21 @@ nlohmann::json Session::command(const nlohmann::json& m) {
         conn_.sendText(nlohmann::json{{"event", "editorClosed"}, {"h", h}}.dump());
       }, err);
     });
+    return ok ? nlohmann::json{{"ok", true}} : fail(err);
+  }
+  // the plugin's own presets (0.13.0): Studio samples them one after another
+  if (op == "presets" || op == "presetLoad") {
+    if (o->fx) return fail("live: the plugin runs on the sound card");
+    if (op == "presets") {
+      auto list = MainLoop::get().call([&] { return o->plugin->presets(); });
+      nlohmann::json a = nlohmann::json::array();
+      for (auto& p : list) a.push_back({{"name", p.name}, {"group", p.group}});
+      return {{"ok", true}, {"presets", a}};
+    }
+    if (!m.contains("i") || !m["i"].is_number_unsigned()) return fail("bad preset");
+    size_t i = m["i"].get<size_t>();
+    std::string err;
+    bool ok = MainLoop::get().call([&] { return o->plugin->loadPreset(i, err); });
     return ok ? nlohmann::json{{"ok", true}} : fail(err);
   }
   if (op == "closeEditor") {

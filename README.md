@@ -169,6 +169,17 @@ this computer's drive and saves its tracks into orOS (Music finds the
 disc's names on MusicBrainz). Windows may ask once whether the bridge may
 use the private network.
 
+### Every preset of an instrument, as orOS instruments (0.13.0)
+
+orOS Studio can turn an instrument plugin into instruments of its own that
+play in the browser with no bridge: the bridge plays the plugin note by
+note and Studio keeps the notes on your orOS disk, for your own use. To do
+that for every preset while you are away, the bridge lists the presets the
+plugin shows to a host (VST 3 programs and `.vstpreset` files, CLAP preset
+discovery) and loads them one after another. A plugin that keeps its
+presets only inside its own window shows none; then choose each sound in
+its window yourself.
+
 ## Safety
 
 - It listens on `127.0.0.1` only, so other computers cannot reach it.

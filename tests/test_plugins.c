@@ -1,6 +1,8 @@
 /* Two tiny CLAP plugins for the bridge's tests (MIT, orOS):
  *   oros.test.gain  effect: out = in delayed by 32 frames (latency 32) x gain (state, default 0.5)
- *   oros.test.sine  instrument: a sine per held note, amplitude = velocity / 4
+ *   oros.test.sine  instrument: a sine per held note, amplitude = velocity / 4 x level
+ *     (level 1; presets (0.13.0): "Soft" 0.5 and "Loud" 2 inside the plugin, and
+ *     every .orostp file in $OROS_TEST_CLAP_PRESETS, whose text is the level)
  * On Linux the gain has a "window" (0.7.0) that draws nothing: it takes the
  * host's X11 window id, asks the host for a 20 ms timer and a pipe to watch,
  * writes a byte into the pipe on every tick and counts what came back. The
@@ -9,6 +11,7 @@
 #define _USE_MATH_DEFINES /* M_PI on MSVC */
 #include <clap/clap.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef __linux__
@@ -21,6 +24,7 @@ typedef struct {
   clap_plugin_t plugin;
   const clap_host_t *host;
   int sine;
+  double level;
   float gain;
   float hist[2][DELAY];
   int pos;
@@ -69,7 +73,7 @@ static void handle(test_plugin *t, const clap_event_header_t *h) {
   if (h->type == CLAP_EVENT_NOTE_ON || h->type == CLAP_EVENT_NOTE_OFF) {
     const clap_event_note_t *n = (const clap_event_note_t *)h;
     if (n->key < 0 || n->key > 127) return;
-    t->amp[n->key] = h->type == CLAP_EVENT_NOTE_ON ? n->velocity / 4.0 : 0.0;
+    t->amp[n->key] = h->type == CLAP_EVENT_NOTE_ON ? n->velocity / 4.0 * t->level : 0.0;
   }
 }
 
@@ -225,12 +229,33 @@ static void on_fd(const clap_plugin_t *p, int fd, clap_posix_fd_flags_t flags) {
 static const clap_plugin_posix_fd_support_t fd_ext = {on_fd};
 #endif
 
+static bool preset_from(const clap_plugin_t *p, uint32_t kind, const char *location, const char *key) {
+  test_plugin *t = p->plugin_data;
+  if (kind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN && key) {
+    if (!strcmp(key, "soft")) { t->level = 0.5; return true; }
+    if (!strcmp(key, "loud")) { t->level = 2.0; return true; }
+    return false;
+  }
+  if (kind == CLAP_PRESET_DISCOVERY_LOCATION_FILE && location) {
+    FILE *f = fopen(location, "r");
+    double v = 0;
+    int ok = f && fscanf(f, "%lf", &v) == 1;
+    if (f) fclose(f);
+    if (!ok) return false;
+    t->level = v;
+    return true;
+  }
+  return false;
+}
+static const clap_plugin_preset_load_t preset_load = {preset_from};
+
 static const void *p_ext(const clap_plugin_t *p, const char *id) {
   test_plugin *t = p->plugin_data;
   if (!strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &ports;
   if (!strcmp(id, CLAP_EXT_STATE)) return &state;
   if (!strcmp(id, CLAP_EXT_LATENCY)) return &latency;
   if (!strcmp(id, CLAP_EXT_NOTE_PORTS) && t->sine) return &notes;
+  if (!strcmp(id, CLAP_EXT_PRESET_LOAD) && t->sine) return &preset_load;
 #ifdef __linux__
   if (!t->sine && !strcmp(id, CLAP_EXT_GUI)) return &gui;
   if (!t->sine && !strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &timer_ext;
@@ -250,6 +275,7 @@ static const clap_plugin_t *create(const clap_plugin_factory_t *f, const clap_ho
   t->host = host;
   t->sine = sine;
   t->gain = 0.5f;
+  t->level = 1.0;
   t->sr = 48000;
   t->plugin.desc = sine ? &sine_desc : &gain_desc;
   t->plugin.plugin_data = t;
@@ -271,8 +297,64 @@ static const clap_plugin_descriptor_t *desc(const clap_plugin_factory_t *f, uint
   return i == 0 ? &gain_desc : i == 1 ? &sine_desc : NULL;
 }
 static const clap_plugin_factory_t factory = {count, desc, create};
+
+/* preset discovery: one provider for the sine */
+static const clap_preset_discovery_provider_descriptor_t prov_desc = {CLAP_VERSION_INIT, "oros.test.presets", "orOS Test Presets", "orOS"};
+static bool prov_init(const clap_preset_discovery_provider_t *pv) {
+  const clap_preset_discovery_indexer_t *ix = pv->provider_data;
+  const clap_preset_discovery_filetype_t ft = {"orOS test preset", NULL, "orostp"};
+  ix->declare_filetype(ix, &ft);
+  const clap_preset_discovery_location_t in_plugin = {CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT, "Factory", CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL};
+  ix->declare_location(ix, &in_plugin);
+  const char *dir = getenv("OROS_TEST_CLAP_PRESETS");
+  if (dir && *dir) {
+    const clap_preset_discovery_location_t files = {CLAP_PRESET_DISCOVERY_IS_USER_CONTENT, "Mine", CLAP_PRESET_DISCOVERY_LOCATION_FILE, dir};
+    ix->declare_location(ix, &files);
+  }
+  return true;
+}
+static void prov_destroy(const clap_preset_discovery_provider_t *pv) { free((void *)pv); }
+static bool prov_meta(const clap_preset_discovery_provider_t *pv, uint32_t kind, const char *location,
+                      const clap_preset_discovery_metadata_receiver_t *r) {
+  (void)pv;
+  const clap_universal_plugin_id_t sine = {"clap", "oros.test.sine"}, other = {"clap", "oros.test.gain"};
+  if (kind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN) {
+    if (r->begin_preset(r, "Soft", "soft")) r->add_plugin_id(r, &sine);
+    if (r->begin_preset(r, "Loud", "loud")) r->add_plugin_id(r, &sine);
+    if (r->begin_preset(r, "For the gain", "gain")) r->add_plugin_id(r, &other);   /* not the sine's: left out */
+    return true;
+  }
+  (void)location;
+  if (r->begin_preset(r, NULL, NULL)) r->add_plugin_id(r, &sine);   /* the host names it after the file */
+  return true;
+}
+static const void *prov_ext(const clap_preset_discovery_provider_t *pv, const char *id) { (void)pv; (void)id; return NULL; }
+static uint32_t pd_count(const clap_preset_discovery_factory_t *f) { (void)f; return 1; }
+static const clap_preset_discovery_provider_descriptor_t *pd_desc(const clap_preset_discovery_factory_t *f, uint32_t i) {
+  (void)f;
+  return i == 0 ? &prov_desc : NULL;
+}
+static const clap_preset_discovery_provider_t *pd_create(const clap_preset_discovery_factory_t *f,
+                                                         const clap_preset_discovery_indexer_t *ix, const char *id) {
+  (void)f;
+  if (strcmp(id, prov_desc.id)) return NULL;
+  clap_preset_discovery_provider_t *pv = calloc(1, sizeof *pv);
+  pv->desc = &prov_desc;
+  pv->provider_data = (void *)ix;
+  pv->init = prov_init;
+  pv->destroy = prov_destroy;
+  pv->get_metadata = prov_meta;
+  pv->get_extension = prov_ext;
+  return pv;
+}
+static const clap_preset_discovery_factory_t pd_factory = {pd_count, pd_desc, pd_create};
+
 static bool e_init(const char *path) { (void)path; return true; }
 static void e_deinit(void) {}
-static const void *e_factory(const char *id) { return !strcmp(id, CLAP_PLUGIN_FACTORY_ID) ? &factory : NULL; }
+static const void *e_factory(const char *id) {
+  if (!strcmp(id, CLAP_PLUGIN_FACTORY_ID)) return &factory;
+  if (!strcmp(id, CLAP_PRESET_DISCOVERY_FACTORY_ID)) return &pd_factory;
+  return NULL;
+}
 
 CLAP_EXPORT const clap_plugin_entry_t clap_entry = {CLAP_VERSION_INIT, e_init, e_deinit, e_factory};
