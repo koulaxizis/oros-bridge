@@ -170,7 +170,17 @@ async function startFakeNas() {
   udp.unref();
   return udp.address().port;
 }
-let cdFile;
+let cdFile, clapPresets, vst3Presets;
+// a .vstpreset (Steinberg's VST 3 preset format): header, the component state, the chunk list
+function vstPreset(cls, gain) {
+  const head = Buffer.alloc(48), comp = Buffer.alloc(4), list = Buffer.alloc(8 + 20);
+  head.write("VST3", 0); head.writeInt32LE(1, 4); head.write(cls, 8, "ascii");
+  head.writeBigInt64LE(BigInt(48 + 4), 40);
+  comp.writeFloatLE(gain);
+  list.write("List", 0); list.writeInt32LE(1, 4);
+  list.write("Comp", 8); list.writeBigInt64LE(48n, 12); list.writeBigInt64LE(4n, 20);
+  return Buffer.concat([head, comp, list]);
+}
 
 test.before(async () => {
   assert.ok(BRIDGE && PLUGINS, "set OROS_BRIDGE and OROS_TEST_PLUGINS");
@@ -195,10 +205,20 @@ test.before(async () => {
   fs.writeFileSync(pickFile, "");
   args.push("--watch", watchA, "--test-print", printDir, "--test-pick", pickFile);
   // SANE: only its own `test` backend (OROS_TEST_SANE=1, Linux CI with libsane1), or no SANE backend at all
+  // presets (0.13.0): CLAP preset files for the test sine, a VST 3 preset file for the test gain
+  clapPresets = path.join(dir, "clap presets");
+  fs.mkdirSync(path.join(clapPresets, "Big"), { recursive: true });
+  fs.writeFileSync(path.join(clapPresets, "Big", "Huge.orostp"), "3");
+  fs.writeFileSync(path.join(clapPresets, "Tiny.orostp"), "0.1");
+  fs.writeFileSync(path.join(clapPresets, "notes.txt"), "not a preset");
+  vst3Presets = path.join(dir, "vst3 presets");
+  const gainDir = path.join(vst3Presets, "orOS", "orOS Test VST3 Gain", "Loud");
+  fs.mkdirSync(gainDir, { recursive: true });
+  fs.writeFileSync(path.join(gainDir, "Twice.vstpreset"), vstPreset("6F726F73427269646765546573744731", 2));
   const saneDir = path.join(dir, "sane");
   fs.mkdirSync(saneDir);
   fs.writeFileSync(path.join(saneDir, "dll.conf"), process.env.OROS_TEST_SANE ? "test\n" : "");
-  proc = spawn(BRIDGE, args, { stdio: ["ignore", "pipe", "inherit"], env: Object.assign({}, process.env, { SANE_CONFIG_DIR: saneDir, OROS_BRIDGE_WATCH_MS: "100" }) });
+  proc = spawn(BRIDGE, args, { stdio: ["ignore", "pipe", "inherit"], env: Object.assign({}, process.env, { SANE_CONFIG_DIR: saneDir, OROS_BRIDGE_WATCH_MS: "100", OROS_TEST_CLAP_PRESETS: clapPresets, OROS_BRIDGE_VST3_PRESETS: vst3Presets }) });
   await new Promise((res, rej) => {
     proc.on("exit", (c) => rej(new Error("bridge exited " + c)));
     proc.stdout.on("data", (d) => {
@@ -501,6 +521,65 @@ test("VST3 effect: render, parameter state through the bridge's container", asyn
   out = await c.render(o.h, [L, L], 128);
   for (let i = 0; i < 128; i++) assert.ok(close(out[0][i], L[i]));
   assert.equal((await c.cmd({ op: "setState", h: o.h, data: Buffer.from("nope").toString("base64") })).ok, false);
+  c.close();
+});
+
+test("presets: hello says so; the CLAP sine lists its own and its files, each one is heard", async () => {
+  const h0 = await Client.open();
+  const hello = await h0.next();
+  assert.equal(hello.event, "hello");
+  assert.equal(hello.presets, true);
+  h0.close();
+  const c = await paired();
+  const o = await c.cmd({ op: "open", plugin: "clap:oros.test.sine", sr: 48000, block: 1024 });
+  const r = await c.cmd({ op: "presets", h: o.h });
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(r.presets, [{ name: "Soft", group: "Factory" }, { name: "Loud", group: "Factory" },
+    { name: "Huge", group: "Mine/Big" }, { name: "Tiny", group: "Mine" }]);
+  const peakOf = async (i) => {
+    if (i != null) assert.equal((await c.cmd({ op: "presetLoad", h: o.h, i })).ok, true);
+    await c.cmd({ op: "reset", h: o.h });
+    const out = await c.render(o.h, [], 1024, [[0, 0x90, 69, 127], [1000, 0x80, 69, 0]]);
+    return out[0].reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  };
+  assert.ok(close(await peakOf(null), 0.25, 0.01));
+  assert.ok(close(await peakOf(0), 0.125, 0.01), "Soft");
+  assert.ok(close(await peakOf(1), 0.5, 0.01), "Loud");
+  assert.ok(close(await peakOf(2), 0.75, 0.01), "Huge");
+  assert.ok(close(await peakOf(3), 0.025, 0.002), "Tiny");
+  assert.equal((await c.cmd({ op: "presetLoad", h: o.h, i: 9 })).ok, false);
+  assert.equal((await c.cmd({ op: "presetLoad", h: o.h, i: -1 })).ok, false);
+  assert.equal((await c.cmd({ op: "presetLoad", h: o.h })).ok, false);
+  // the gain has no presets
+  const g = await c.cmd({ op: "open", plugin: "clap:oros.test.gain", sr: 48000, block: 256 });
+  assert.deepEqual((await c.cmd({ op: "presets", h: g.h })).presets, []);
+  assert.equal((await c.cmd({ op: "presetLoad", h: g.h, i: 0 })).ok, false);
+  await c.cmd({ op: "close", h: g.h });
+  await c.cmd({ op: "close", h: o.h });
+  c.close();
+});
+
+test("presets: the VST 3 gain lists its programs and its preset file, each one is heard", async () => {
+  const c = await paired();
+  const id = (await c.cmd({ op: "list" })).plugins.find((p) => p.format === "vst3").id;
+  const o = await c.cmd({ op: "open", plugin: id, sr: 44100, block: 128 });
+  const r = await c.cmd({ op: "presets", h: o.h });
+  assert.equal(r.ok, true, r.error);
+  const names = r.presets.map((p) => p.name);
+  assert.deepEqual(names.slice(0, 3), ["Quiet", "Half", "Full"]);
+  const L = ramp(128);
+  const gainOf = async (i) => {
+    assert.equal((await c.cmd({ op: "presetLoad", h: o.h, i })).ok, true);
+    const out = await c.render(o.h, [L, L], 128);
+    return out[0][10] / L[10];
+  };
+  assert.ok(close(await gainOf(0), 0.25, 1e-5), "Quiet");
+  assert.ok(close(await gainOf(2), 1, 1e-5), "Full");
+  if (!IS_WIN) {   // the class id is written as on Linux
+    assert.deepEqual(r.presets[3], { name: "Twice", group: "Loud" });
+    assert.ok(close(await gainOf(3), 2, 1e-5), "Twice");
+  }
+  await c.cmd({ op: "close", h: o.h });
   c.close();
 });
 

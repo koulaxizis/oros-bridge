@@ -1,8 +1,10 @@
 // A tiny VST 3 plugin for the bridge's tests (MIT, orOS): out = in x gain,
-// gain is parameter 0 (default 0.5) and the whole state.
+// gain is parameter 0 (default 0.5) and the whole state. Parameter 1 is its
+// program list (0.13.0): Quiet 0.25, Half 0.5, Full 1.
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/vst/vstaudioprocessoralgo.h"
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"
+#include "public.sdk/source/vst/vstparameters.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 
@@ -21,6 +23,11 @@ public:
     addAudioInput(STR16("In"), SpeakerArr::kStereo);
     addAudioOutput(STR16("Out"), SpeakerArr::kStereo);
     parameters.addParameter(STR16("Gain"), nullptr, 0, 0.5, ParameterInfo::kCanAutomate, 0);
+    auto* prog = new StringListParameter(STR16("Program"), 1, nullptr, ParameterInfo::kIsProgramChange | ParameterInfo::kIsList);
+    prog->appendString(STR16("Quiet"));
+    prog->appendString(STR16("Half"));
+    prog->appendString(STR16("Full"));
+    parameters.addParameter(prog);
     return kResultOk;
   }
   tresult PLUGIN_API setBusArrangements(SpeakerArrangement* in, int32 nIn, SpeakerArrangement* out, int32 nOut) override {
@@ -34,8 +41,9 @@ public:
         auto* q = d.inputParameterChanges->getParameterData(i);
         ParamValue v;
         int32 off;
-        if (q && q->getParameterId() == 0 && q->getPointCount() > 0 && q->getPoint(q->getPointCount() - 1, off, v) == kResultOk)
-          gain = float(v);
+        if (!q || q->getPointCount() < 1 || q->getPoint(q->getPointCount() - 1, off, v) != kResultOk) continue;
+        if (q->getParameterId() == 0) gain = float(v);
+        if (q->getParameterId() == 1) gain = v < 0.25 ? 0.25f : v < 0.75 ? 0.5f : 1.f;
       }
     }
     if (d.numInputs < 1 || d.numOutputs < 1) return kResultOk;

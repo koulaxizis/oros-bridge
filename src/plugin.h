@@ -14,6 +14,11 @@ struct MidiEvent {
   uint8_t status, d1, d2;
 };
 
+// One of a plugin's presets: its name and where it sits (a bank, a folder).
+struct PresetInfo {
+  std::string name, group;
+};
+
 // A loaded plugin. Every call happens on the main thread (MainLoop), except
 // process() and stopProcessing() of a plugin activated for real time: those
 // run on the sound card's thread (live, see audio.h LiveFx), which must not
@@ -47,6 +52,11 @@ public:
   virtual void closeEditor() = 0;
   // the state changed since the last getState (the person turned a knob)
   virtual bool dirty() = 0;
+  // the plugin's own presets (0.13.0): what it lists itself (VST 3 programs,
+  // CLAP preset discovery) and VST 3 preset files in the standard folders;
+  // looked up on the first call, at most kMaxPresets
+  virtual std::vector<PresetInfo> presets() { return {}; }
+  virtual bool loadPreset(size_t i, std::string& err) { (void)i; err = "this plugin lists no presets"; return false; }
 };
 
 std::unique_ptr<Plugin> openClap(const PluginInfo& info, std::string& err);
@@ -64,5 +74,6 @@ std::vector<PluginInfo> describeVst3(const std::string& path, std::string& err);
 
 constexpr uint32_t kMaxChannels = 8;
 constexpr uint32_t kMaxEvents = 1024;   // per process() call; more are dropped
+constexpr size_t kMaxPresets = 4000;
 constexpr uint32_t kMaxTail = 30 * 192000;   // 30 s at 192 kHz
 }

@@ -349,6 +349,30 @@ native code, so a separate program hosts them and Studio talks to it.
    page could choose); the bridge never writes, burns or ejects. One read
    at a time. `--test-cd FILE` adds a drive `cd:test` whose disc is FILE
    (raw PCM, three equal tracks) for the tests.
+22. **A plugin's own presets (0.13.0).** orOS Studio wave E9 (Chris
+   2026-12-06, card «Ναι, Bridge και Studio»): Studio samples every preset
+   of an instrument plugin into an orOS instrument, unattended, so the
+   bridge lists and loads the presets the plugin offers to a host, and
+   nothing else: no preset format is taken apart and no plugin's own files
+   are read. `presets` {h} lists them once per open plugin (at most 4000):
+   VST 3, the values of the parameter flagged `kIsProgramChange` (names
+   from the program list of its unit through `IUnitInfo`, else the
+   parameter's text for the value, else "Program n"), then the
+   `.vstpreset` files under `<VST3 Presets>/<vendor>/<plugin name>/`
+   (Windows: Documents, %APPDATA% and %PROGRAMDATA%; Linux: ~/.vst3/presets,
+   /usr/share and /usr/local/share), the group being the folder below that;
+   CLAP, the presets that the file's preset discovery factory (`clap.preset-
+   discovery-factory/2`, or the draft id) declares for this plugin (an entry
+   naming only other plugins is left out): plugin locations as they are,
+   file locations walked for the declared file types (8 levels, 50 000
+   files), the group being the location's name and the folder. `presetLoad`
+   {h, i} sets the program value (on the controller and, with the next
+   block, on the audio side), restores a `.vstpreset` (`PresetFile::
+   loadPreset`, the class id must match) or calls CLAP `preset-load`
+   `from_location`. Neither works on a live plugin (it runs on the sound
+   card). A plugin whose presets live only in its own window lists none:
+   Studio says so. `OROS_BRIDGE_VST3_PRESETS` adds a preset root for the
+   tests.
 
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
@@ -371,6 +395,8 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `reset` | `h` | the plugin forgets its sound (a new render) |
 | `editor` / `closeEditor` | `h` | the plugin's window; event `editorClosed` {h} when the person closes it |
 | `close` | `h` | |
+| `presets` | `h` | `presets`: [{name, group}] the plugin's own presets (0.13.0) |
+| `presetLoad` | `h`, `i` (its place in `presets`) | the plugin takes that preset; `error` when it refuses |
 | `audioDevices` | | `backends`: [{id, label, exclusive, ok, inputs, outputs \| error}], each device {name, channels, default} |
 | `audioOpen` | `backend`, `input`?, `output`? (names, "" = default), `sr`? (0 = the card's), `period`? (16..8192), `exclusive`?, `record`: [input channel, from 0] | `sr`, `period`, `inputs`, `outputs`, `latency`, `record`; events `levels` every 100 ms |
 | `audioPlay` | `frames`, `channels` (0..2), `out` (first output channel) | then `ORP1` blocks fill it |
@@ -403,7 +429,7 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `cdToc` | `drive` | `first`, `last`, `leadout`, `tracks`: [{n, start, sectors, audio, seconds}]; `code` nodrive, nodisc |
 | `cdRead` | `drive`, `track`, `offset`?, `length`? (1..4194304) | an `ORF1` block of PCM, then `size` (the track's bytes), `offset`, `length`; `code` nodrive, nodisc, notrack, data, unreadable |
 
-Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0)} on connect, `scanning`,
+Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0)} on connect, `scanning`,
 `fileNew` {file} (a new file in a watched folder, as in `watched`),
 `editorClosed`, `renderError` {h, seq, error}, `levels` {peaks (one per
 input channel), running, pos, live? {h, on, peak, slow, failed}}, `audioError` {offset, error} for a bad
@@ -446,9 +472,11 @@ finish.
 
 `tests/protocol.test.js` runs a real bridge with our own test plugins
 (`tests/test_plugins.c`: a CLAP gain with 32 frames of latency and a CLAP
-sine instrument; `tests/vst3_test_gain.cpp`: a VST 3 gain) and checks the
+sine instrument with preset discovery and preset-load; `tests/vst3_test_gain.cpp`: a VST 3 gain
+with a program list) and checks the
 origin and host rules, pairing (and the code file), scanning, rendering (exact samples, notes at
-their frame), state in both formats and bad requests. With `--test-audio`
+their frame), state in both formats, presets (the sine's own and its files, the gain's programs and a
+`.vstpreset` written by the test, each one heard) and bad requests. With `--test-audio`
 the bridge also offers a loopback card (4 inputs, 2 outputs, every output
 back on an input 333 frames later, in real time), and the test checks that a
 take lines up with what was played sample for sample, the take blocks, the

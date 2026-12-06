@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <clap/clap.h>
@@ -114,6 +115,12 @@ public:
   const clap_plugin_gui_t* gui = nullptr;
   const clap_plugin_params_t* params = nullptr;
   const clap_plugin_note_ports_t* notePorts = nullptr;
+  const clap_plugin_preset_load_t* presetLoad = nullptr;
+  std::string pluginId;
+  // presets the plugin's preset discovery factory lists for this plugin
+  struct Preset { std::string name, group, location, key; uint32_t kind = 0; bool hasKey = false; };
+  std::vector<Preset> presetList;
+  bool presetsRead = false;
   uint32_t ins = 0, outs = 2, maxFrames = 0;
   bool active = false, guiOpen = false, realtime = false;
   std::atomic<bool> processing{false};
@@ -271,6 +278,9 @@ public:
     if (!p) { err = "the plugin could not be created"; return false; }
     if (!p->init(p)) { p->destroy(p); p = nullptr; err = "the plugin did not start"; return false; }
     name = info.name;
+    pluginId = pid;
+    presetLoad = static_cast<const clap_plugin_preset_load_t*>(p->get_extension(p, CLAP_EXT_PRESET_LOAD));
+    if (!presetLoad) presetLoad = static_cast<const clap_plugin_preset_load_t*>(p->get_extension(p, CLAP_EXT_PRESET_LOAD_COMPAT));
     ports = static_cast<const clap_plugin_audio_ports_t*>(p->get_extension(p, CLAP_EXT_AUDIO_PORTS));
     state = static_cast<const clap_plugin_state_t*>(p->get_extension(p, CLAP_EXT_STATE));
     lat = static_cast<const clap_plugin_latency_t*>(p->get_extension(p, CLAP_EXT_LATENCY));
@@ -447,6 +457,149 @@ public:
     bool ok = state->load(p, &is);
     dirtyFlag = false;
     return ok;
+  }
+
+  // CLAP preset discovery: every provider of the file declares its file types
+  // and locations; a plugin location lists presets inside the plugin, a file
+  // location is a file or a folder of preset files
+  void discover() {
+    if (!presetLoad || !mod || !mod->entry) return;
+    auto* f = static_cast<const clap_preset_discovery_factory_t*>(mod->entry->get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID));
+    if (!f) f = static_cast<const clap_preset_discovery_factory_t*>(mod->entry->get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT));
+    if (!f) return;
+    struct Index {
+      std::vector<std::string> exts;
+      std::vector<std::pair<std::string, clap_preset_discovery_location_t>> locs;   // owned location text
+      std::vector<std::string> locNames;
+    };
+    struct Recv {
+      ClapPlugin* self;
+      const std::string* group;
+      uint32_t kind;
+      std::string location;
+      std::vector<Preset> pending;
+      bool forUs = true, anyId = false;
+      void close() {
+        if (!pending.empty() && (forUs || !anyId) && self->presetList.size() < kMaxPresets) self->presetList.push_back(pending.back());
+        pending.clear();
+        forUs = false;
+        anyId = false;
+      }
+    };
+    for (uint32_t pi = 0, pn = f->count(f); pi < pn && pi < 64; pi++) {
+      auto* d = f->get_descriptor(f, pi);
+      if (!d || !d->id) continue;
+      Index idx;
+      clap_preset_discovery_indexer_t ix{};
+      ix.clap_version = CLAP_VERSION;
+      ix.name = "orOS Bridge";
+      ix.vendor = "orOS";
+      ix.url = "https://useoros.online";
+      ix.version = OROS_BRIDGE_VERSION;
+      ix.indexer_data = &idx;
+      ix.declare_filetype = [](const clap_preset_discovery_indexer_t* i, const clap_preset_discovery_filetype_t* t) {
+        if (t && t->file_extension) static_cast<Index*>(i->indexer_data)->exts.push_back(t->file_extension);
+        return true;
+      };
+      ix.declare_location = [](const clap_preset_discovery_indexer_t* i, const clap_preset_discovery_location_t* l) {
+        auto* x = static_cast<Index*>(i->indexer_data);
+        if (!l || x->locs.size() >= 256) return false;
+        x->locs.push_back({l->location ? l->location : "", *l});
+        x->locNames.push_back(l->name ? l->name : "");
+        return true;
+      };
+      ix.declare_soundpack = [](const clap_preset_discovery_indexer_t*, const clap_preset_discovery_soundpack_t*) { return true; };
+      ix.get_extension = [](const clap_preset_discovery_indexer_t*, const char*) -> const void* { return nullptr; };
+      auto* prov = f->create(f, &ix, d->id);
+      if (!prov) continue;
+      if (!prov->init(prov)) { prov->destroy(prov); continue; }
+      clap_preset_discovery_metadata_receiver_t rc{};
+      rc.on_error = [](const clap_preset_discovery_metadata_receiver_t*, int32_t, const char*) {};
+      rc.begin_preset = [](const clap_preset_discovery_metadata_receiver_t* r, const char* nm, const char* key) {
+        auto* x = static_cast<Recv*>(r->receiver_data);
+        x->close();
+        if (x->self->presetList.size() >= kMaxPresets) return false;
+        Preset p;
+        p.name = nm ? nm : "";
+        p.group = *x->group;
+        p.kind = x->kind;
+        p.location = x->location;
+        p.hasKey = key != nullptr;
+        if (key) p.key = key;
+        if (p.name.empty()) p.name = std::filesystem::u8path(p.location).stem().u8string();
+        x->pending.push_back(p);
+        x->forUs = false;
+        return true;
+      };
+      rc.add_plugin_id = [](const clap_preset_discovery_metadata_receiver_t* r, const clap_universal_plugin_id_t* id) {
+        auto* x = static_cast<Recv*>(r->receiver_data);
+        x->anyId = true;
+        if (id && id->abi && id->id && std::strcmp(id->abi, "clap") == 0 && x->self->pluginId == id->id) x->forUs = true;
+      };
+      rc.set_soundpack_id = [](const clap_preset_discovery_metadata_receiver_t*, const char*) {};
+      rc.set_flags = [](const clap_preset_discovery_metadata_receiver_t*, uint32_t) {};
+      rc.add_creator = [](const clap_preset_discovery_metadata_receiver_t*, const char*) {};
+      rc.set_description = [](const clap_preset_discovery_metadata_receiver_t*, const char*) {};
+      rc.set_timestamps = [](const clap_preset_discovery_metadata_receiver_t*, clap_timestamp, clap_timestamp) {};
+      rc.add_feature = [](const clap_preset_discovery_metadata_receiver_t*, const char*) {};
+      rc.add_extra_info = [](const clap_preset_discovery_metadata_receiver_t*, const char*, const char*) {};
+      auto ask = [&](uint32_t kind, const std::string& loc, const std::string& group) {
+        Recv r{this, &group, kind, loc, {}, true, false};
+        rc.receiver_data = &r;
+        prov->get_metadata(prov, kind, kind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN ? nullptr : loc.c_str(), &rc);
+        r.close();
+      };
+      size_t files = 0;
+      for (size_t li = 0; li < idx.locs.size() && presetList.size() < kMaxPresets; li++) {
+        auto& l = idx.locs[li];
+        const std::string& group = idx.locNames[li];
+        if (l.second.kind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN) { ask(CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, "", group); continue; }
+        if (l.second.kind != CLAP_PRESET_DISCOVERY_LOCATION_FILE) continue;
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::path root = fs::u8path(l.first);
+        if (fs::is_regular_file(root, ec)) { ask(CLAP_PRESET_DISCOVERY_LOCATION_FILE, l.first, group); continue; }
+        if (!fs::is_directory(root, ec)) continue;
+        std::vector<fs::path> found;
+        for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+          if (++files > 50000 || it.depth() > 8) break;
+          if (!it->is_regular_file(ec)) continue;
+          auto ext = it->path().extension().u8string();
+          if (!ext.empty()) ext.erase(0, 1);
+          bool ok = idx.exts.empty();
+          for (auto& e : idx.exts) if (e == std::string(ext.begin(), ext.end())) ok = true;
+          if (ok) found.push_back(it->path());
+        }
+        std::sort(found.begin(), found.end());
+        for (auto& fp : found) {
+          if (presetList.size() >= kMaxPresets) break;
+          auto rel = fp.parent_path().lexically_relative(root).u8string();
+          std::string sub = rel == "." ? "" : std::string(rel.begin(), rel.end());
+          std::replace(sub.begin(), sub.end(), '\\', '/');
+          auto u = fp.u8string();
+          ask(CLAP_PRESET_DISCOVERY_LOCATION_FILE, std::string(u.begin(), u.end()), sub.empty() ? group : group.empty() ? sub : group + "/" + sub);
+        }
+      }
+      prov->destroy(prov);
+    }
+  }
+  std::vector<PresetInfo> presets() override {
+    if (!presetsRead) { presetsRead = true; discover(); }
+    std::vector<PresetInfo> out;
+    for (auto& p : presetList) out.push_back({p.name, p.group});
+    return out;
+  }
+  bool loadPreset(size_t i, std::string& err) override {
+    presets();
+    if (i >= presetList.size() || !presetLoad) { err = "no such preset"; return false; }
+    auto& pr = presetList[i];
+    if (!presetLoad->from_location(p, pr.kind, pr.kind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN ? nullptr : pr.location.c_str(),
+                                   pr.hasKey ? pr.key.c_str() : nullptr)) {
+      err = "the plugin refused the preset";
+      return false;
+    }
+    return true;
   }
 
   bool hasEditor() override {
