@@ -180,6 +180,18 @@ discovery) and loads them one after another. A plugin that keeps its
 presets only inside its own window shows none; then choose each sound in
 its window yourself.
 
+### Windows plugins on Linux, through yabridge (0.14.0)
+
+On Linux (orOS Live USB sets this up with one click) Windows VST3, VST2
+and CLAP plugins can run through [yabridge](https://github.com/robbert-vdh/yabridge)
+and [Wine](https://www.winehq.org/): yabridge puts a small Linux plugin for
+each Windows one in `~/.vst3/yabridge` or `~/.clap/yabridge`, and the
+bridge finds those like any other plugin. Their first scan starts Wine, so
+the bridge waits up to 3 minutes for them (30 s for other plugins). The
+bridge itself carries neither yabridge nor Wine. CI checks the whole chain
+with our test plugin built for Windows, at the versions orOS Live USB uses
+(`tests/yabridge.env`: Wine Staging 9.21 WoW64, yabridge 5.1.1).
+
 ## Safety
 
 - It listens on `127.0.0.1` only, so other computers cannot reach it.

@@ -7,6 +7,29 @@ on:
 permissions:
   contents: read
 jobs:
+  # Windows plugins through yabridge and Wine on Linux (orOS Live USB):
+  # the test CLAP built for Windows must scan, render and keep its state
+  # like the Linux build (tests/yabridge.test.js).
+  yabridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+      - name: X11 headers, Xvfb and MinGW
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev xvfb gcc-mingw-w64-x86-64
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release --parallel --target oros-bridge
+      - name: Wine, yabridge and the Windows test plugin
+        run: xvfb-run -a tests/yabridge-ci.sh build "$RUNNER_TEMP/yab"
+      - name: Test
+        env:
+          OROS_BRIDGE: ${{ github.workspace }}/build/oros-bridge
+        run: xvfb-run -a node --test tests/yabridge.test.js
   build:
     strategy:
       fail-fast: false

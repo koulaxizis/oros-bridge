@@ -374,6 +374,21 @@ native code, so a separate program hosts them and Studio talks to it.
    Studio says so. `OROS_BRIDGE_VST3_PRESETS` adds a preset root for the
    tests.
 
+23. **Windows plugins through yabridge (0.14.0).** orOS Live USB wave V1
+   (Chris 2026-12-11: Studio on the USB loads Windows plugins, «Προχωράμε
+   με γενική υποστήριξη»): yabridge's Linux side of a Windows plugin is an
+   ordinary VST3 bundle or CLAP file, so nothing in the protocol changes.
+   The scan gives a file that names `libyabridge-` (read only when under
+   4 MB; for a bundle its `Contents/x86_64-linux/*.so`) 180 s instead of 30
+   s, because its first description starts Wine. Wine and yabridge are the
+   person's (the USB installs them in the home folder), never shipped or
+   linked here. The `yabridge` CI job builds `tests/test_plugins.c` with
+   MinGW, bridges it with the pinned Wine and yabridge
+   (`tests/yabridge.env`, SHA-256 checked) and checks scan, latency,
+   render, state and a note against the Linux build
+   (`tests/yabridge.test.js`; `tests/wsclient.js` is the WebSocket client
+   both tests share).
+
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
 Text messages are JSON. A command carries `op` and an optional `id`; the

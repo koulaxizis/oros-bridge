@@ -32,10 +32,13 @@ std::string selfPath() {
 
 namespace {
 constexpr int kTimeoutMs = 30000;
+// A Windows plugin through yabridge (orOS Live USB, 0.14.0) starts Wine
+// for its first description, which on a USB stick can take well over 30 s.
+constexpr int kBridgedTimeoutMs = 180000;
 constexpr size_t kMaxOutput = 1 << 20;
 
 // Runs "<self> --describe <format> <path>", returns its stdout, "" on failure.
-std::string runChild(const std::string& format, const std::string& path) {
+std::string runChild(const std::string& format, const std::string& path, int timeoutMs) {
 #ifdef _WIN32
   auto wide = [](const std::string& s) { return fs::u8path(s).wstring(); };
   std::wstring cmd = L"\"" + wide(selfPath()) + L"\" --describe " + wide(format) + L" \"" + wide(path) + L"\"";
@@ -60,7 +63,7 @@ std::string runChild(const std::string& format, const std::string& path) {
       if (out.size() < kMaxOutput) out.append(buf, n);
     }
   });
-  bool done = WaitForSingleObject(pi.hProcess, kTimeoutMs) == WAIT_OBJECT_0;
+  bool done = WaitForSingleObject(pi.hProcess, DWORD(timeoutMs)) == WAIT_OBJECT_0;
   if (!done) TerminateProcess(pi.hProcess, 1);
   WaitForSingleObject(pi.hProcess, INFINITE);
   DWORD code = 1;
@@ -85,7 +88,7 @@ std::string runChild(const std::string& format, const std::string& path) {
   }
   close(fd[1]);
   std::string out;
-  auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kTimeoutMs);
+  auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
   bool timedOut = false;
   for (;;) {
     int left = int(std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count());
@@ -127,6 +130,22 @@ std::string lower(std::string s) {
   return s;
 }
 
+// yabridge's small Linux plugins that load a Windows plugin through Wine:
+// the file (or a bundle's Linux library) names libyabridge-*.so. Only small
+// files are read; yabridge's are about 90 KB.
+bool fileNamesYabridge(const fs::path& p) {
+  std::error_code ec;
+  auto n = fs::file_size(p, ec);
+  if (ec || n > (4u << 20)) return false;
+  FILE* f = std::fopen(p.string().c_str(), "rb");
+  if (!f) return false;
+  std::string buf(size_t(n), '\0');
+  size_t got = std::fread(&buf[0], 1, buf.size(), f);
+  std::fclose(f);
+  buf.resize(got);
+  return buf.find("libyabridge-") != std::string::npos;
+}
+
 // plugin files under a folder: .vst3 (bundle or file) and .clap
 void collect(const fs::path& dir, std::vector<std::pair<std::string, fs::path>>& out) {
   std::error_code ec;
@@ -150,6 +169,14 @@ void collect(const fs::path& dir, std::vector<std::pair<std::string, fs::path>>&
 }
 }
 
+static bool isBridged(const fs::path& p) {
+  std::error_code ec;
+  if (!fs::is_directory(p, ec)) return fileNamesYabridge(p);
+  for (auto& e : fs::directory_iterator(p / "Contents" / "x86_64-linux", ec))
+    if (lower(e.path().extension().string()) == ".so" && fileNamesYabridge(e.path())) return true;
+  return false;
+}
+
 std::vector<PluginInfo> scanPlugins(Config& cfg, bool full, std::function<void(const std::string&)> progress) {
   auto old = cfg.plugins();
   auto oldStamps = cfg.stamps();
@@ -167,7 +194,7 @@ std::vector<PluginInfo> scanPlugins(Config& cfg, bool full, std::function<void(c
       continue;
     }
     if (progress) progress(key);
-    auto text = runChild(format, key);
+    auto text = runChild(format, key, isBridged(p) ? kBridgedTimeoutMs : kTimeoutMs);
     try {
       auto j = nlohmann::json::parse(text);
       for (auto& x : j) found.push_back(x.get<PluginInfo>());
