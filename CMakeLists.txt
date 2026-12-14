@@ -1,7 +1,7 @@
 # orOS Bridge: hosts the person's own VST3 and CLAP plugins for orOS Studio,
 # on this computer only (127.0.0.1). See DESIGN.md.
 cmake_minimum_required(VERSION 3.28)
-project(oros_bridge VERSION 0.14.0 LANGUAGES C CXX)
+project(oros_bridge VERSION 0.15.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,6 +83,7 @@ add_library(bridge_core STATIC
   src/midi.cpp
   src/update.cpp
   src/watch.cpp
+  src/ace.cpp
 )
 # the SDK's hosting library leaves these to the host
 set(VST3_SRC ${vst3sdk_SOURCE_DIR})
@@ -97,6 +98,13 @@ else()
   target_sources(bridge_core PRIVATE ${VST3_SRC}/public.sdk/source/vst/hosting/module_linux.cpp)
 endif()
 target_include_directories(bridge_core PUBLIC src)
+# the ACE worker (wave ACE-2) is built in: written to <config dir>/ace when it starts
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/res/ace_worker.py OROS_ACE_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," OROS_ACE_BYTES "${OROS_ACE_HEX}")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/ace_worker.h
+  "#pragma once\n// made by CMake from res/ace_worker.py\nstatic const unsigned char kAceWorker[] = {${OROS_ACE_BYTES}};\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS res/ace_worker.py)
+target_include_directories(bridge_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/gen)
 target_link_libraries(bridge_core PUBLIC clap nlohmann_json::nlohmann_json sdk_hosting oros_miniaudio)
 target_compile_definitions(bridge_core PUBLIC OROS_BRIDGE_VERSION="${PROJECT_VERSION}")
 if(WIN32)

@@ -31,6 +31,8 @@ private:
   nlohmann::json castCommand(const std::string& op, const nlohmann::json& m);
   nlohmann::json watchCommand(const std::string& op, const nlohmann::json& m);
   nlohmann::json mediaCommand(const std::string& op, const nlohmann::json& m);
+  nlohmann::json aceCommand(const std::string& op, const nlohmann::json& m);
+  void aceBlock(const std::vector<uint8_t>& d);
   void paired();   // authed_ is now true: hear about new files
   void closeLive();   // with audioMu_ held
   void playBlock(const std::vector<uint8_t>& d);
@@ -60,6 +62,7 @@ private:
   std::thread scanThread_;
   std::atomic<bool> scanCancel_{false}, scanning_{false};
   int watchListener_ = 0;   // watched folders (0.11.0): fileNew events
+  int aceListener_ = 0;     // ACE-Step jobs (0.15.0): this page's jobs and their events
 };
 
 constexpr size_t kMaxOpen = 64;

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <filesystem>
 #include <thread>
+#include "ace.h"
 #include "base64.h"
 #include "cast.h"
 #include "cd.h"
@@ -19,12 +20,13 @@ namespace ob {
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
                           {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
-                          {"media", true}, {"cd", true}, {"presets", true}};
+                          {"media", true}, {"cd", true}, {"presets", true}, {"ace", true}};
   conn_.sendText(hello.dump());
 }
 
 Session::~Session() {
   if (watchListener_) watch::unlisten(watchListener_);   // before anything goes: no event is sent after this
+  if (aceListener_) ace::unlisten(aceListener_);        // and this page's ACE jobs stop
   scanCancel_ = true;
   {
     std::lock_guard<std::mutex> g(scanMu_);
@@ -80,6 +82,7 @@ void Session::paired() {
     watchListener_ = watch::listen([this](const WatchedFile& f) {
       conn_.sendText(nlohmann::json{{"event", "fileNew"}, {"file", f}}.dump());
     });
+  if (!aceListener_) aceListener_ = ace::listen([this](const nlohmann::json& ev) { conn_.sendText(ev.dump()); });
 }
 
 nlohmann::json Session::command(const nlohmann::json& m) {
@@ -156,6 +159,7 @@ nlohmann::json Session::command(const nlohmann::json& m) {
   if (op == "renderers" || op.rfind("cast", 0) == 0 || op == "bluetoothSettings") return castCommand(op, m);
   if (op.rfind("watch", 0) == 0 || op == "fileRead" || op == "print") return watchCommand(op, m);
   if (op.rfind("media", 0) == 0 || op.rfind("cd", 0) == 0) return mediaCommand(op, m);
+  if (op.rfind("ace", 0) == 0) return aceCommand(op, m);
 
   // ----- open plugins -----
   if (op == "open") {
@@ -506,6 +510,7 @@ void Session::onBinary(const std::vector<uint8_t>& d) {
   };
   if (!authed_) { error(0, 0, "not paired"); return; }
   if (d.size() >= 16 && std::memcmp(d.data(), "ORP1", 4) == 0) { playBlock(d); return; }
+  if (d.size() >= 20 && std::memcmp(d.data(), "ORA1", 4) == 0) { aceBlock(d); return; }
   if (d.size() < 20 || std::memcmp(d.data(), "ORB1", 4) != 0) { error(0, 0, "bad block"); return; }
   uint32_t h = u32(4), seq = u32(8), frames = u32(12), nch = u16(16), nev = u16(18);
   auto it = open_.find(int(h));
@@ -828,4 +833,55 @@ nlohmann::json Session::watchCommand(const std::string& op, const nlohmann::json
   }
   return fail("unknown op");
 }
+
+// ACE-Step on this computer (0.15.0, DESIGN decision 24): the job, its source
+// in ORA1 blocks, progress and the sound back. Jobs belong to this page.
+nlohmann::json Session::aceCommand(const std::string& op, const nlohmann::json& m) {
+  std::string err;
+  if (op == "aceStatus") {
+    auto st = ace::status();
+    st["ok"] = true;
+    return st;
+  }
+  if (op == "aceRun") {
+    if (!m.contains("job") || !m["job"].is_object()) return fail("badjob");
+    uint32_t id = ace::create(aceListener_, m["job"], m.value("frames", 0u), m.value("channels", 0u), err);
+    if (!id) return {{"ok", false}, {"code", err}, {"error", err}};
+    return {{"ok", true}, {"job", id}};
+  }
+  uint32_t id = m.value("job", 0u);
+  if (op == "aceRead") {
+    std::vector<float> planar;
+    uint32_t got = 0, ch = 0;
+    uint64_t offset = m.value("offset", uint64_t(0));
+    if (offset > ace::kMaxFrames) return fail("bad offset");
+    if (!ace::read(aceListener_, id, offset, m.value("frames", 65536u), planar, got, ch, err)) return {{"ok", false}, {"code", err}, {"error", err}};
+    conn_.sendBinary(ace::block(id, uint32_t(offset), got, ch, planar.data()));
+    return {{"ok", true}, {"frames", got}, {"channels", ch}};
+  }
+  if (op == "aceCancel") {
+    if (!ace::cancel(aceListener_, id, err)) return {{"ok", false}, {"code", err}, {"error", err}};
+    return {{"ok", true}};
+  }
+  if (op == "aceForget") {
+    if (!ace::forget(aceListener_, id, err)) return {{"ok", false}, {"code", err}, {"error", err}};
+    return {{"ok", true}};
+  }
+  if (op == "aceStop") {
+    ace::stop();
+    return {{"ok", true}};
+  }
+  return fail("unknown op");
 }
+
+// A job's source: "ORA1" | u32 job | u32 offset | u32 frames | u16 channels | u16 0 | planar float32
+void Session::aceBlock(const std::vector<uint8_t>& d) {
+  auto u32 = [&](size_t at) { return uint32_t(d[at]) | uint32_t(d[at + 1]) << 8 | uint32_t(d[at + 2]) << 16 | uint32_t(d[at + 3]) << 24; };
+  uint32_t id = u32(4), offset = u32(8), frames = u32(12), nch = uint32_t(d[16]) | uint32_t(d[17]) << 8;
+  std::string err;
+  if (nch < 1 || nch > 2 || d.size() != 20 + size_t(nch) * frames * 4) err = "bad block size";
+  else ace::fill(aceListener_, id, offset, frames, nch, d.data() + 20, err);
+  if (!err.empty()) conn_.sendText(nlohmann::json{{"event", "aceError"}, {"job", id}, {"code", "badblock"}, {"error", err}, {"offset", offset}}.dump());
+}
+
+}  // namespace ob
