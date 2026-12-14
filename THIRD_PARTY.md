@@ -9,6 +9,18 @@ Fetched at build time by CMake, pinned to a release, all MIT or more open:
 | [JSON for Modern C++](https://github.com/nlohmann/json) (Niels Lohmann) | 3.11.3 | MIT | the protocol's JSON |
 | [miniaudio](https://github.com/mackron/miniaudio) (David Reid) | 0.11.25 | public domain (Unlicense) or MIT No Attribution | the sound card: WASAPI, JACK, PulseAudio/PipeWire, ALSA |
 
+## Sound with AI: downloaded only when you install it (0.16.0)
+
+Not in the bridge or its downloads; the built-in installer fetches these at
+the pinned versions in `res/ace_manifest.json` when a paired page asks:
+
+| Software | Version | Licence |
+|---|---|---|
+| [uv](https://github.com/astral-sh/uv) (Astral) | 0.13.15 | MIT or Apache-2.0 |
+| [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) (ACE-Step) | commit ca1e85f | MIT |
+| ACE-Step 1.5 models (`ACE-Music/Ace-Step1.5`, `acestep-v15-base`, `acestep-5Hz-lm-0.6B` on Hugging Face) | fixed revisions | MIT (the parts built on Qwen3, such as Qwen3-Embedding-0.6B and the language models, come from Apache-2.0 originals) |
+| ACE-Step's Python packages (PyTorch and others, as its `uv.lock` names them) | as locked | their own licences |
+
 ## Scanners: system libraries, not bundled
 
 On Windows the bridge uses WIA 2.0, which is part of Windows. On Linux it

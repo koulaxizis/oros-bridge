@@ -192,16 +192,22 @@ bridge itself carries neither yabridge nor Wine. CI checks the whole chain
 with our test plugin built for Windows, at the versions orOS Live USB uses
 (`tests/yabridge.env`: Wine Staging 9.21 WoW64, yabridge 5.1.1).
 
-### Sound with AI, on this computer (0.15.0)
+### Sound with AI, on this computer (0.15.0, installer 0.16.0)
 
 orOS Studio's «Sound with AI» (a new part that fits the song, a part taken
 out of a mix, a new song, a new take of a passage) can run
 [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) (MIT) here: the
 bridge starts its own small ACE worker with ACE-Step's Python, sends it one
 job at a time and gives Studio the progress and the sound. It is optional
-and nothing happens until ACE-Step is installed in `<settings>/ace`
-(`ACE-Step-1.5` with its checkpoints and a `venv`; the guided installer
-comes in a later version). The worker runs offline (no model download, no
+and nothing happens until you install ACE-Step from Studio: the bridge
+then downloads uv, ACE-Step 1.5 at a reviewed commit, its Python packages
+(from ACE-Step's own lock file) and the models from Hugging Face at fixed
+revisions, about 16 GB plus 4 GB of packages, into `<settings>/ace`, and
+checks every file against the list built into this version. Before it
+starts, Studio shows what your computer has: with less than 24 GB of memory
+and no NVIDIA card with 6 GB, or too little disk, it warns but still lets
+you install (it will be slow). Cancel keeps the downloads for the next try;
+Uninstall removes only what the installer put there. The worker runs offline (no model download, no
 telemetry), at a low priority, stops after 10 minutes without a job, and
 runs no model code that is not listed with its SHA-256 in
 `ace/approved-hashes.txt`. Its messages go to `ace/worker.log`.
