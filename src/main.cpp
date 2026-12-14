@@ -14,6 +14,7 @@
 #include "midi.h"
 #include "config.h"
 #include "gui.h"
+#include "ace.h"
 #include "mainloop.h"
 #include "scan.h"
 #include "scanner.h"
@@ -46,6 +47,9 @@ static const char* kUsage =
     "  --test-cd FILE              a test CD drive whose disc is FILE, raw PCM (tests)\n"
     "  --test-print DIR            printing copies the file into DIR (tests)\n"
     "  --test-pick FILE            the folder chooser answers the folder FILE names (tests)\n"
+    "  --ace-dir DIR               where ACE-Step is installed (default <settings>/ace)\n"
+    "  --ace-python PATH           the Python that runs the ACE worker (tests)\n"
+    "  --ace-worker FILE           run this ACE worker instead of the built-in one (tests)\n"
     "  --audio-module PATH         also offer the sound system in this library\n"
     "  --code-file PATH            keep the open pairing code in PATH (removed when none is open)\n"
     "  --bundled                   started by orOS (Portable, the installers): no window, no console,\n"
@@ -155,6 +159,9 @@ int main(int argc, char** argv) {
     else if (a == "--tray") tray = true;
     else if (a == "--test-audio") { enableTestAudio(); enableTestMidi(); }
     else if (a == "--audio-module") addAudioModule(next());
+    else if (a == "--ace-dir") ace::setDir(next());
+    else if (a == "--ace-python") ace::setPython(next());
+    else if (a == "--ace-worker") ace::setWorker(next());
     else if (a == "--code-file") codeFile = next();
     else if (a == "--bundled") { bundled = true; update::setBundled(); }
     else if (a == "--check-update") checkUpdate = true;
@@ -183,6 +190,7 @@ int main(int argc, char** argv) {
 
   Config cfg(dir);
   cfg.load();
+  ace::init(cfg.dir());
   if (forget) {
     cfg.forgetTokens();
     std::cout << "Every paired browser was forgotten.\n";
@@ -235,12 +243,15 @@ int main(int argc, char** argv) {
   if (gui) {
     update::cleanOld();
     update::startChecks(cfg);
-    return guiRun(cfg, server, pairing, tray);
+    int rc = guiRun(cfg, server, pairing, tray);
+    ace::shutdown();
+    return rc;
   }
   // Ctrl+C or closing the window ends the bridge; the system frees the plugins
   std::signal(SIGINT, [](int) { std::_Exit(0); });
   std::signal(SIGTERM, [](int) { std::_Exit(0); });
   MainLoop::get().run();
+  ace::shutdown();
   server.stop();
   net.join();
   return 0;
