@@ -15,6 +15,7 @@
 #include "config.h"
 #include "gui.h"
 #include "ace.h"
+#include "ace_install.h"
 #include "mainloop.h"
 #include "scan.h"
 #include "scanner.h"
@@ -244,6 +245,7 @@ int main(int argc, char** argv) {
     update::cleanOld();
     update::startChecks(cfg);
     int rc = guiRun(cfg, server, pairing, tray);
+    aceinstall::shutdown();
     ace::shutdown();
     return rc;
   }
@@ -251,6 +253,7 @@ int main(int argc, char** argv) {
   std::signal(SIGINT, [](int) { std::_Exit(0); });
   std::signal(SIGTERM, [](int) { std::_Exit(0); });
   MainLoop::get().run();
+  aceinstall::shutdown();
   ace::shutdown();
   server.stop();
   net.join();

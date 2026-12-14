@@ -30,6 +30,10 @@ if(NODE)
     add_test(NAME ace
       COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/ace.test.js)
     set_tests_properties(ace PROPERTIES ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>;OROS_PYTHON=${OROS_TEST_PYTHON}")
+    # the installer (0.16.0) against a local server with a stand-in uv
+    add_test(NAME ace_install
+      COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/ace_install.test.js)
+    set_tests_properties(ace_install PROPERTIES ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>;OROS_PYTHON=${OROS_TEST_PYTHON}")
   endif()
   add_test(NAME update
     COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/update.test.js)

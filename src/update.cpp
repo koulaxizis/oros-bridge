@@ -272,6 +272,10 @@ State st;
 bool checkSoon = false, checksStarted = false;
 }  // namespace
 
+bool fetch(const std::string& url, const std::string& file, uintmax_t max, std::string& detail) {
+  return download(url, fs::u8path(file), max, detail);
+}
+
 void init(int argc, char** argv) {
   selfFile = selfPath();
 #ifndef _WIN32
