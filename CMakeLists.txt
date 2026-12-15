@@ -1,7 +1,7 @@
 # orOS Bridge: hosts the person's own VST3 and CLAP plugins for orOS Studio,
 # on this computer only (127.0.0.1). See DESIGN.md.
 cmake_minimum_required(VERSION 3.28)
-project(oros_bridge VERSION 0.16.0 LANGUAGES C CXX)
+project(oros_bridge VERSION 0.17.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,8 +83,6 @@ add_library(bridge_core STATIC
   src/midi.cpp
   src/update.cpp
   src/watch.cpp
-  src/ace.cpp
-  src/ace_install.cpp
 )
 # the SDK's hosting library leaves these to the host
 set(VST3_SRC ${vst3sdk_SOURCE_DIR})
@@ -99,25 +97,6 @@ else()
   target_sources(bridge_core PRIVATE ${VST3_SRC}/public.sdk/source/vst/hosting/module_linux.cpp)
 endif()
 target_include_directories(bridge_core PUBLIC src)
-# built-in files, written to <config dir>/ace when used: the ACE worker (wave
-# ACE-2), the installer script and its pinned list (0.16.0, DESIGN 25)
-function(oros_embed out)
-  set(body "#pragma once\n// made by CMake from res/, do not edit\n")
-  math(EXPR last "${ARGC} - 1")
-  foreach(i RANGE 1 ${last} 2)
-    math(EXPR j "${i} + 1")
-    list(GET ARGV ${i} name)
-    list(GET ARGV ${j} file)
-    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/${file} hex HEX)
-    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
-    string(APPEND body "static const unsigned char ${name}[] = {${bytes}};\n")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${file})
-  endforeach()
-  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/${out} "${body}")
-endfunction()
-oros_embed(ace_worker.h kAceWorker res/ace_worker.py)
-oros_embed(ace_install_files.h kAceInstall res/ace_install.py kAceManifest res/ace_manifest.json)
-target_include_directories(bridge_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/gen)
 target_link_libraries(bridge_core PUBLIC clap nlohmann_json::nlohmann_json sdk_hosting oros_miniaudio)
 target_compile_definitions(bridge_core PUBLIC OROS_BRIDGE_VERSION="${PROJECT_VERSION}")
 if(WIN32)

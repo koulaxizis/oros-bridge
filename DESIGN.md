@@ -388,74 +388,14 @@ native code, so a separate program hosts them and Studio talks to it.
    render, state and a note against the Linux build
    (`tests/yabridge.test.js`; `tests/wsclient.js` is the WebSocket client
    both tests share).
-
-24. **ACE-Step jobs (0.15.0).** orOS Studio wave ACE-2 (design Gate
-   `Claude/Κοινό/shared/studio-ace-design-2026-12-07.md`, Chris 2026-12-07
-   «Ναι σε όλα», 2026-12-14 «Ξεκίνα τα»). The bridge hosts no model: it
-   starts `res/ace_worker.py` (built into the binary by CMake, written to
-   `<config dir>/ace/ace_worker.py` when it differs) with the install's own
-   Python (`ace/venv`), in `ace/`, with stdin/stdout pipes, stderr into
-   `ace/worker.log`, HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE /
-   HF_HUB_DISABLE_TELEMETRY / DO_NOT_TRACK set, below-normal priority (nice
-   10), and on Windows only its own pipe ends inherited
-   (PROC_THREAD_ATTRIBUTE_HANDLE_LIST); on POSIX everything the child needs is
-   made before fork. Worker protocol: JSON lines (`run` / `cancel` / `quit`;
-   `ready`, `progress`, `done`, `error`), audio as planar float32 files in
-   `ace/tmp` (removed after each job, and the folder on the first job of a
-   run). One job at a time, at most 8 jobs held; jobs belong to the page
-   that made them (another page gets `notfound`), and a page that goes away
-   cancels them. Cancel: queued at once; running through the worker (it
-   stops at its next progress step), killed after 20 s. A worker that dies
-   fails its running job (`stopped`); one that dies before `ready` fails the
-   queue (`nostart`), never a restart loop. The worker stops itself after 10
-   minutes idle and when the bridge goes. Approval gate in the worker: every
-   file in `ace/approved-hashes.txt` must have its hash and no other `.py`
-   may be in the checkpoints, else `unapproved` (the installer wave ships the
-   reviewed list). Tests: `tests/ace.test.js` with `tests/fake_ace_worker.py`
-   (the protocol without ACE) and the real worker's gate.
-
-25. **The ACE-Step installer (0.16.0).** Chris 2026-12-07 (design §5.5):
-   the bridge ships the installer built in, below the recommended hardware it
-   warns and still allows, never blocks; ACE stays optional and nothing
-   installs unless a paired page asks (`aceInstall`). Everything it fetches
-   is pinned in `res/ace_manifest.json`, made by `tools/make_ace_manifest.py`
-   and built into the binary with `res/ace_install.py` (CMake
-   `oros_embed`): uv 0.13.15 from its PyPI wheel (wheel and program
-   SHA-256), ACE-Step 1.5 at commit `ca1e85f` (the one Chris ran on
-   2026-12-07; every one of its 1222 files by SHA-256, only those written,
-   checkpoints kept when the code is put there again), the Python packages
-   by `uv sync --frozen --no-dev` from ACE-Step's own `uv.lock` (uv checks
-   every wheel against the lock's hashes), and the models from Hugging Face
-   at fixed revisions (`ACE-Music/Ace-Step1.5` whole, `acestep-v15-base`,
-   `acestep-5Hz-lm-0.6B`; 16.26 GB, each file by size and SHA-256, resumed
-   with Range, a free-space check first). The bridge itself downloads only
-   the wheel (through `update::fetch`), unpacks it with what the system has
-   (Windows `tar.exe`; `unzip`, `python3 -m zipfile`, `bsdtar` or `tar`),
-   then runs `uv run --no-project --python 3.12 ace_install.py` with uv's
-   own Python (`UV_PYTHON_PREFERENCE=only-managed`, `UV_PYTHON_INSTALL_DIR`
-   and `UV_CACHE_DIR` inside `ace/`, `UV_NO_CONFIG`, telemetry off), stdout
-   JSON lines to the pages, stderr into `ace/install.log`; Windows: a job
-   object (kill on close) and only its own handles inherited; POSIX: its own
-   process group. Last of all the script checks every approved file
-   (all 613 `.py` of ACE-Step, `pyproject.toml`, `uv.lock` and the 5
-   checkpoint `.py`), writes `approved-hashes.txt` and `installed.json`
-   (removed at the start, so a broken install is never "installed"), and
-   deletes uv's cache. The worker's gate now covers every `.py` under
-   `ACE-Step-1.5`, not only the checkpoints. `aceCheck` reports RAM, free
-   disk, an NVIDIA card through `nvidia-smi` (name, VRAM), Apple silicon,
-   the expected speed (`gpu` from 6 GB VRAM, `apple` from 16 GB, else `cpu`)
-   and warnings `ram` (under 24 GB without such a card) and `disk`. Cancel
-   kills the job object / process group; downloads stay for the next try.
-   `aceUninstall` removes only the names the installer and the worker make
-   (never other files in `ace/`). Not every ACE-Step source file was read
-   line by line: the review covered the model loading and network paths
-   (offline flags hold, `torch.load(weights_only=True)`, the checkpoint
-   code imports only torch, transformers, einops, vector_quantize_pytorch).
-   A new ACE-Step commit or model revision is a new manifest, a new review
-   and a new Bridge release. Tests: `tests/ace_install.test.js` against a
-   local server with a test list (`OROS_ACE_MANIFEST`, `OROS_ACE_HF`) and a
-   stand-in uv: the steps, only reviewed files written, a second run that
-   downloads nothing, a model that is not the reviewed one, Cancel, Uninstall.
+24. **No ACE-Step (0.17.0).** 0.15.0 added an ACE-Step worker (`ace*`
+   commands) and 0.16.0 a built-in installer for orOS Studio's «Sound with
+   AI». Chris dropped ACE-Step everywhere on 2026-12-15 after the CPU
+   trials (his own instruments sound better), so 0.17.0 takes both out:
+   no `ace*` commands, no `ace` in `hello`, nothing downloads. A computer
+   that installed ACE-Step with 0.16.0 keeps its `ace` folder in the
+   bridge's settings folder until the person deletes it (about 25 GB);
+   the bridge never deletes it on its own.
 
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
@@ -511,16 +451,8 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `cdDrives` | | `drives`: [{id, name, disc}] (0.12.0) |
 | `cdToc` | `drive` | `first`, `last`, `leadout`, `tracks`: [{n, start, sectors, audio, seconds}]; `code` nodrive, nodisc |
 | `cdRead` | `drive`, `track`, `offset`?, `length`? (1..4194304) | an `ORF1` block of PCM, then `size` (the track's bytes), `offset`, `length`; `code` nodrive, nodisc, notrack, data, unreadable |
-| `aceStatus` | | `installed`, `dir`, `running`, `busy` (job or null), `queue`, and once the worker said so `version`, `models`, `lm` (0.15.0); `install` {state (idle, running, done, failed, cancelled), step, pct, done, total, code, error} (0.16.0) |
-| `aceRun` | `job` (one ACE-Step job.json entry), `frames`? (source frames at 48 kHz, ≤ 300 s), `channels`? (1..2) | `job` (its id); with frames it waits for its `ORA1` blocks, in order; events `aceProgress` {job, stage (start, load, lm, dit, decode), pct, eta_s}, then `aceDone` {job, frames, channels, meta} or `aceError` {job, code, error}; `code` notinstalled, full, badjob, badblock, unapproved, noace, nomodel, failed, cancelled, stopped, nostart |
-| `aceRead` | `job`, `offset`, `frames` (≤ 262144) | an `ORA1` block of the result, then `frames`, `channels` |
-| `aceCancel` / `aceForget` | `job` | cancel a queued or running job / free a finished one's sound |
-| `aceStop` | | the worker stops now (its models leave memory) |
-| `aceCheck` | | `platform`, `supported`, `ramGB`, `diskFreeGB`, `gpu` {name, vramGB} or null, `apple`, `speed` (gpu, apple, cpu), `warnings` (ram, disk), `needs` {diskGB, ramGB, vramGB, appleGB}, `downloadGB`, `ace` {commit}, `models`, `installed`, `install` (0.16.0) |
-| `aceInstall` | | starts the install (one for the whole bridge); events `aceInstallProgress` {step (uv, python, source, packages, models, check), pct or null, done, total}, then `aceInstallDone` or `aceInstallError` {code, error}; `code` unsupported, busy, download, checksum, space, packages, tools, files, failed, cancelled |
-| `aceInstallCancel` / `aceUninstall` | | stop the install (`notrunning`) / remove what the installer put in `ace/` (`busy`, `files`) |
 
-Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), ace (0.15.0), aceInstall (0.16.0)} on connect, `scanning`,
+Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0)} on connect, `scanning`,
 `fileNew` {file} (a new file in a watched folder, as in `watched`),
 `editorClosed`, `renderError` {h, seq, error}, `levels` {peaks (one per
 input channel), running, pos, live? {h, on, peak, slow, failed}}, `audioError` {offset, error} for a bad
@@ -531,12 +463,6 @@ Sound to play and takes are binary too:
 ```
 "ORP1" | u32 offset | u32 frames | u16 channels | u16 0 | channels × frames × float32
 "ORT1" | u32 offset | u32 frames | u16 channels | u16 0 | channels × frames × float32
-```
-
-A job's source (page → bridge) and its result (bridge → page, `aceRead`):
-
-```
-"ORA1" | u32 job | u32 offset | u32 frames | u16 channels | u16 0 | channels × frames × float32
 ```
 
 A watched file is read in blocks:

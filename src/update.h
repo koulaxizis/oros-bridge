@@ -1,5 +1,4 @@
 #pragma once
-#include <cstdint>
 #include <functional>
 #include <string>
 #include "config.h"
@@ -47,9 +46,6 @@ bool relaunch();
 void waitForOld(long pid);
 // Removes what an update on Windows left behind (oros-bridge.exe.old).
 void cleanOld();
-// One file over https into `file` (at most `max` bytes); detail says why not.
-// Used by the ACE installer too (0.16.0).
-bool fetch(const std::string& url, const std::string& file, uintmax_t max, std::string& detail);
 // Opens a page in the default browser.
 void openPage(const std::string& url);
 
