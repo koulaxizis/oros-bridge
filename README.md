@@ -192,6 +192,14 @@ bridge itself carries neither yabridge nor Wine. CI checks the whole chain
 with our test plugin built for Windows, at the versions orOS Live USB uses
 (`tests/yabridge.env`: Wine Staging 9.21 WoW64, yabridge 5.1.1).
 
+### Sound with AI removed (0.17.0)
+
+0.15.0 and 0.16.0 could install and run ACE-Step for orOS Studio's «Sound
+with AI». orOS dropped it, and 0.17.0 no longer has it. If you installed
+ACE-Step, delete the `ace` folder in orOS Bridge's settings folder
+(`%APPDATA%\oros-bridge\ace` on Windows, `~/.config/oros-bridge/ace` on
+Linux) to get back about 25 GB.
+
 ## Safety
 
 - It listens on `127.0.0.1` only, so other computers cannot reach it.

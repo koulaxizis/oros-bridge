@@ -388,6 +388,14 @@ native code, so a separate program hosts them and Studio talks to it.
    render, state and a note against the Linux build
    (`tests/yabridge.test.js`; `tests/wsclient.js` is the WebSocket client
    both tests share).
+24. **No ACE-Step (0.17.0).** 0.15.0 added an ACE-Step worker (`ace*`
+   commands) and 0.16.0 a built-in installer for orOS Studio's «Sound with
+   AI». Chris dropped ACE-Step everywhere on 2026-12-15 after the CPU
+   trials (his own instruments sound better), so 0.17.0 takes both out:
+   no `ace*` commands, no `ace` in `hello`, nothing downloads. A computer
+   that installed ACE-Step with 0.16.0 keeps its `ace` folder in the
+   bridge's settings folder until the person deletes it (about 25 GB);
+   the bridge never deletes it on its own.
 
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
