@@ -22,8 +22,8 @@
 #
 # Approval gate (design §2.5): before ACE is imported, every file listed in
 # <install>/approved-hashes.txt ("<sha256>  <relative path>" per line) must
-# have that hash, and no other Python file may sit in ACE-Step-1.5 (its code
-# and the checkpoints, 0.16.0): code that nobody reviewed never runs.
+# have that hash, and no other Python file may sit in the checkpoints
+# folder: model code that nobody reviewed never runs.
 import hashlib
 import json
 import os
@@ -99,14 +99,13 @@ def check_approved():
         p = os.path.join(ROOT, rel)
         if not os.path.isfile(p) or sha256(p) != want:
             raise JobError("unapproved", "not the reviewed code: " + rel)
-    # every Python file of ACE-Step and its models (0.16.0: not only the checkpoints)
-    if os.path.isdir(SRC):
-        for d, _, files in os.walk(SRC):
+    if os.path.isdir(CKPT):
+        for d, _, files in os.walk(CKPT):
             for n in files:
                 if n.endswith(".py"):
                     rel = os.path.normpath(os.path.relpath(os.path.join(d, n), ROOT))
                     if rel not in listed:
-                        raise JobError("unapproved", "code nobody reviewed: " + rel)
+                        raise JobError("unapproved", "model code nobody reviewed: " + rel)
     state["approved"] = True
     return True
 

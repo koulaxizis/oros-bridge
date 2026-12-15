@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <thread>
 #include "ace.h"
-#include "ace_install.h"
 #include "base64.h"
 #include "cast.h"
 #include "cd.h"
@@ -21,7 +20,7 @@ namespace ob {
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
                           {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
-                          {"media", true}, {"cd", true}, {"presets", true}, {"ace", true}, {"aceInstall", true}};
+                          {"media", true}, {"cd", true}, {"presets", true}, {"ace", true}};
   conn_.sendText(hello.dump());
 }
 
@@ -841,27 +840,8 @@ nlohmann::json Session::aceCommand(const std::string& op, const nlohmann::json& 
   std::string err;
   if (op == "aceStatus") {
     auto st = ace::status();
-    st["install"] = aceinstall::state();
     st["ok"] = true;
     return st;
-  }
-  // the installer (0.16.0, DESIGN decision 25): one at a time for the whole Bridge
-  if (op == "aceCheck") {
-    auto c = aceinstall::check();
-    c["ok"] = true;
-    return c;
-  }
-  if (op == "aceInstall") {
-    if (!aceinstall::start(err)) return {{"ok", false}, {"code", err}, {"error", err}};
-    return {{"ok", true}};
-  }
-  if (op == "aceInstallCancel") {
-    if (!aceinstall::cancel(err)) return {{"ok", false}, {"code", err}, {"error", err}};
-    return {{"ok", true}};
-  }
-  if (op == "aceUninstall") {
-    if (!aceinstall::uninstall(err)) return {{"ok", false}, {"code", err}, {"error", err}};
-    return {{"ok", true}};
   }
   if (op == "aceRun") {
     if (!m.contains("job") || !m["job"].is_object()) return fail("badjob");

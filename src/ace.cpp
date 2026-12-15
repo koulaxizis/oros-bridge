@@ -101,9 +101,7 @@ bool installed() {
   std::error_code ec;
   if (!fs::is_directory(fs::u8path(aceDir()), ec)) return false;
   if (s.python.empty() && !fs::exists(fs::u8path(pythonPath()), ec)) return false;
-  // the installer writes installed.json last (0.16.0)
-  return !s.worker.empty() || !s.python.empty() ||
-         (fs::is_directory(fs::u8path(aceDir()) / "ACE-Step-1.5", ec) && fs::exists(fs::u8path(aceDir()) / "installed.json", ec));
+  return !s.worker.empty() || fs::is_directory(fs::u8path(aceDir()) / "ACE-Step-1.5", ec);
 }
 fs::path tmpDir() { return fs::u8path(aceDir()) / "tmp"; }
 fs::path srcFile(uint32_t id) { return tmpDir() / (std::to_string(id) + ".src.f32"); }
@@ -428,12 +426,6 @@ bool startProc(std::string& err) {   // with mu held
 
 }  // namespace
 
-std::string dir() { std::lock_guard<std::mutex> g(S().mu); return aceDir(); }
-void broadcast(const nlohmann::json& ev) {
-  auto& s = S();
-  std::lock_guard<std::mutex> g(s.cbMu);
-  for (auto& kv : s.listeners) kv.second(ev);
-}
 void init(const std::string& configDir) { std::lock_guard<std::mutex> g(S().mu); S().configDir = configDir; }
 void setDir(const std::string& dir) { std::lock_guard<std::mutex> g(S().mu); S().dir = dir; }
 void setPython(const std::string& python) { std::lock_guard<std::mutex> g(S().mu); S().python = python; }

@@ -25,11 +25,6 @@ void setDir(const std::string& dir);
 void setPython(const std::string& python);
 void setWorker(const std::string& script);
 
-// The ACE folder (--ace-dir, else <config dir>/ace).
-std::string dir();
-// An event for every page that listens (the installer's progress).
-void broadcast(const nlohmann::json& ev);
-
 // {installed, dir, running, busy (job id or null), queue, models, lm, version}
 nlohmann::json status();
 
