@@ -389,31 +389,6 @@ native code, so a separate program hosts them and Studio talks to it.
    (`tests/yabridge.test.js`; `tests/wsclient.js` is the WebSocket client
    both tests share).
 
-24. **ACE-Step jobs (0.15.0).** orOS Studio wave ACE-2 (design Gate
-   `Claude/Κοινό/shared/studio-ace-design-2026-12-07.md`, Chris 2026-12-07
-   «Ναι σε όλα», 2026-12-14 «Ξεκίνα τα»). The bridge hosts no model: it
-   starts `res/ace_worker.py` (built into the binary by CMake, written to
-   `<config dir>/ace/ace_worker.py` when it differs) with the install's own
-   Python (`ace/venv`), in `ace/`, with stdin/stdout pipes, stderr into
-   `ace/worker.log`, HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE /
-   HF_HUB_DISABLE_TELEMETRY / DO_NOT_TRACK set, below-normal priority (nice
-   10), and on Windows only its own pipe ends inherited
-   (PROC_THREAD_ATTRIBUTE_HANDLE_LIST); on POSIX everything the child needs is
-   made before fork. Worker protocol: JSON lines (`run` / `cancel` / `quit`;
-   `ready`, `progress`, `done`, `error`), audio as planar float32 files in
-   `ace/tmp` (removed after each job, and the folder on the first job of a
-   run). One job at a time, at most 8 jobs held; jobs belong to the page
-   that made them (another page gets `notfound`), and a page that goes away
-   cancels them. Cancel: queued at once; running through the worker (it
-   stops at its next progress step), killed after 20 s. A worker that dies
-   fails its running job (`stopped`); one that dies before `ready` fails the
-   queue (`nostart`), never a restart loop. The worker stops itself after 10
-   minutes idle and when the bridge goes. Approval gate in the worker: every
-   file in `ace/approved-hashes.txt` must have its hash and no other `.py`
-   may be in the checkpoints, else `unapproved` (the installer wave ships the
-   reviewed list). Tests: `tests/ace.test.js` with `tests/fake_ace_worker.py`
-   (the protocol without ACE) and the real worker's gate.
-
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
 Text messages are JSON. A command carries `op` and an optional `id`; the
@@ -468,13 +443,8 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `cdDrives` | | `drives`: [{id, name, disc}] (0.12.0) |
 | `cdToc` | `drive` | `first`, `last`, `leadout`, `tracks`: [{n, start, sectors, audio, seconds}]; `code` nodrive, nodisc |
 | `cdRead` | `drive`, `track`, `offset`?, `length`? (1..4194304) | an `ORF1` block of PCM, then `size` (the track's bytes), `offset`, `length`; `code` nodrive, nodisc, notrack, data, unreadable |
-| `aceStatus` | | `installed`, `dir`, `running`, `busy` (job or null), `queue`, and once the worker said so `version`, `models`, `lm` (0.15.0) |
-| `aceRun` | `job` (one ACE-Step job.json entry), `frames`? (source frames at 48 kHz, ≤ 300 s), `channels`? (1..2) | `job` (its id); with frames it waits for its `ORA1` blocks, in order; events `aceProgress` {job, stage (start, load, lm, dit, decode), pct, eta_s}, then `aceDone` {job, frames, channels, meta} or `aceError` {job, code, error}; `code` notinstalled, full, badjob, badblock, unapproved, noace, nomodel, failed, cancelled, stopped, nostart |
-| `aceRead` | `job`, `offset`, `frames` (≤ 262144) | an `ORA1` block of the result, then `frames`, `channels` |
-| `aceCancel` / `aceForget` | `job` | cancel a queued or running job / free a finished one's sound |
-| `aceStop` | | the worker stops now (its models leave memory) |
 
-Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), ace (0.15.0)} on connect, `scanning`,
+Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0)} on connect, `scanning`,
 `fileNew` {file} (a new file in a watched folder, as in `watched`),
 `editorClosed`, `renderError` {h, seq, error}, `levels` {peaks (one per
 input channel), running, pos, live? {h, on, peak, slow, failed}}, `audioError` {offset, error} for a bad
@@ -485,12 +455,6 @@ Sound to play and takes are binary too:
 ```
 "ORP1" | u32 offset | u32 frames | u16 channels | u16 0 | channels × frames × float32
 "ORT1" | u32 offset | u32 frames | u16 channels | u16 0 | channels × frames × float32
-```
-
-A job's source (page → bridge) and its result (bridge → page, `aceRead`):
-
-```
-"ORA1" | u32 job | u32 offset | u32 frames | u16 channels | u16 0 | channels × frames × float32
 ```
 
 A watched file is read in blocks:
