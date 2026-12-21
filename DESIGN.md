@@ -396,6 +396,33 @@ native code, so a separate program hosts them and Studio talks to it.
    that installed ACE-Step with 0.16.0 keeps its `ace` folder in the
    bridge's settings folder until the person deletes it (about 25 GB);
    the bridge never deletes it on its own.
+25. **Local tools, a closed list (0.18.0, SC-4).** Chris 2026-12-21: orOS
+   stands alone, and heavy tools that cannot run in the browser are
+   installed locally through the Software Center and called from the apps
+   «with a closed list». `src/tools.cpp` holds the only tools
+   (Ghostscript, qpdf, ImageMagick, ExifTool, Tesseract, FFmpeg, Pandoc,
+   Blender, Real-ESRGAN) and the only jobs (`pdf-compress`, `pdf-check`,
+   `pdf-web`, `image-convert`, `image-cmyk`, `meta-read`, `meta-write`,
+   `ocr`, `media-convert`, `doc-convert`, `blender-render`,
+   `upscale-gpu`). A page names a job and picks options from fixed lists
+   or ranges; it never names a program, a path or an argument, and every
+   value goes to the tool as one argument (no shell). Inputs are saved
+   under the bridge's own names (`in0.pdf`) in a folder of their own
+   (`<temp>/oros-bridge-jobs/job-<16 hex>`), only with the extensions the
+   job takes; outputs are only what the tool wrote into `out/`. Tools that
+   could run what a file carries are held back: Ghostscript `-dSAFER`,
+   Pandoc `--sandbox`, Blender `--disable-autoexec` (no scripts in a
+   .blend). At most 4 jobs per page, inputs up to 4 GB; a job runs with a
+   time limit and can be cancelled (its process group is killed), and a
+   page that leaves takes its jobs and folders along. Tools are found on
+   the PATH, in `~/.local/share/oros-tools/<id>` (orOS USB's Software
+   Center installs archives there), as a Flathub app (run with
+   `--filesystem` of the job folder only), and on Windows under Program
+   Files, LocalAppData and WinGet's Links. `toolInstall` uses winget on
+   Windows (`--exact`, the package's own SHA-256 check) and `flatpak
+   --user` on Linux, only for the listed ids; everything else answers
+   `system` (the system's packages or orOS USB's Software Center). Never
+   sudo, never apt, never a download of its own.
 
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
@@ -451,8 +478,13 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `cdDrives` | | `drives`: [{id, name, disc}] (0.12.0) |
 | `cdToc` | `drive` | `first`, `last`, `leadout`, `tracks`: [{n, start, sectors, audio, seconds}]; `code` nodrive, nodisc |
 | `cdRead` | `drive`, `track`, `offset`?, `length`? (1..4194304) | an `ORF1` block of PCM, then `size` (the track's bytes), `offset`, `length`; `code` nodrive, nodisc, notrack, data, unreadable |
+| `tools` | | `tools`: [{id, found, version?, flatpak?, actions, install (`bridge` \| `system` \| `later` \| `unknown`)}] (0.18.0) |
+| `toolInstall` / `toolRemove` | `tool` | `started`; events `toolProgress` {tool, line}, then `toolDone` {tool, ok, removed, code?, error?}; `code` unknown, system, later, busy, failed |
+| `jobStart` | `action`, `inputs`: [{name, size}] (1..16, the job's file types, 1 byte..4 GB), `options`? | `job`, `chunk`; then `ORU1` blocks, events `jobPut` {job, input, received}; when every input is in, `jobProgress` {job, step, pct?}, then `jobDone` {job, outputs: [{name, size}], clean? (`pdf-check`)} or `jobError` {job, code, error}; `code` notool, options, upload, cancelled, nostart, timeout, failed |
+| `jobRead` | `job`, `output`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length` |
+| `jobCancel` / `jobClose` | `job` | close also deletes the job's folder |
 
-Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0)} on connect, `scanning`,
+Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), tools (0.18.0)} on connect, `scanning`,
 `fileNew` {file} (a new file in a watched folder, as in `watched`),
 `editorClosed`, `renderError` {h, seq, error}, `levels` {peaks (one per
 input channel), running, pos, live? {h, on, peak, slow, failed}}, `audioError` {offset, error} for a bad
@@ -469,6 +501,12 @@ A watched file is read in blocks:
 
 ```
 "ORF1" | u32 offset | u32 length | length bytes
+```
+
+A job's input goes up in blocks, in order (0.18.0):
+
+```
+"ORU1" | u32 job | u32 input | u32 offset | bytes
 ```
 
 A scanned page comes in strips, top to bottom:
@@ -565,6 +603,16 @@ the copy (Windows: the exe and the ASIO module, the old ones kept as `.old`;
 Linux: the program from the tar.gz, mode 755) with no temporary files left;
 a wrong or missing checksum that leaves the program untouched; and
 `--bundled` and `oros-bridge.bundled`, which refuse to update and run with no
-window. build.yml also makes the .deb, .rpm and AppImage, installs the .deb and runs
+window.
+`tests/tools.test.js` (0.18.0, Linux and macOS) starts the bridge with
+`--test-tools`, a folder of fake tools (shell scripts that write down every
+argument and make the file the real tool would): the list with versions,
+a job from upload to output and back, the job's folder gone after
+`jobClose`, unknown jobs, file types, options and outputs refused, a
+value with spaces and quotes kept as one argument, qpdf's warnings as a
+report (`clean: false`), FFmpeg's progress, Cancel, the four-job limit, a
+page that leaves taking its folders along, and `toolInstall` only for
+listed tools. Real tools, winget and Flathub are tested by hand and in orOS
+USB's CI (the archive installs). build.yml also makes the .deb, .rpm and AppImage, installs the .deb and runs
 both. Real cards and keyboards, the bridge's own window and real plugin
 windows are tested by hand.

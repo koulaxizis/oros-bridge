@@ -12,6 +12,7 @@
 #include "mainloop.h"
 #include "scan.h"
 #include "scanner.h"
+#include "tools.h"
 #include "watch.h"
 
 namespace ob {
@@ -19,12 +20,18 @@ namespace ob {
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
                           {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
-                          {"media", true}, {"cd", true}, {"presets", true}};
+                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}};
   conn_.sendText(hello.dump());
+  jobs_ = std::make_unique<tools::Jobs>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
 }
 
 Session::~Session() {
   if (watchListener_) watch::unlisten(watchListener_);   // before anything goes: no event is sent after this
+  jobs_.reset();   // stops running jobs and deletes their folders
+  {
+    std::lock_guard<std::mutex> g(toolMu_);
+    if (toolThread_.joinable()) toolThread_.join();   // an install runs to its end (winget cannot be stopped halfway safely)
+  }
   scanCancel_ = true;
   {
     std::lock_guard<std::mutex> g(scanMu_);
@@ -156,6 +163,7 @@ nlohmann::json Session::command(const nlohmann::json& m) {
   if (op == "renderers" || op.rfind("cast", 0) == 0 || op == "bluetoothSettings") return castCommand(op, m);
   if (op.rfind("watch", 0) == 0 || op == "fileRead" || op == "print") return watchCommand(op, m);
   if (op.rfind("media", 0) == 0 || op.rfind("cd", 0) == 0) return mediaCommand(op, m);
+  if (op.rfind("tool", 0) == 0 || op.rfind("job", 0) == 0) return toolCommand(op, m);
 
   // ----- open plugins -----
   if (op == "open") {
@@ -506,6 +514,7 @@ void Session::onBinary(const std::vector<uint8_t>& d) {
   };
   if (!authed_) { error(0, 0, "not paired"); return; }
   if (d.size() >= 16 && std::memcmp(d.data(), "ORP1", 4) == 0) { playBlock(d); return; }
+  if (d.size() >= 16 && std::memcmp(d.data(), "ORU1", 4) == 0) { jobs_->put(d); return; }
   if (d.size() < 20 || std::memcmp(d.data(), "ORB1", 4) != 0) { error(0, 0, "bad block"); return; }
   uint32_t h = u32(4), seq = u32(8), frames = u32(12), nch = u16(16), nev = u16(18);
   auto it = open_.find(int(h));
@@ -825,6 +834,57 @@ nlohmann::json Session::watchCommand(const std::string& op, const nlohmann::json
   if (op == "print") {
     if (!watch::print(key, err)) return {{"ok", false}, {"code", err}, {"error", "the file was not printed: " + err}};
     return {{"ok", true}, {"printed", true}};
+  }
+  return fail("unknown op");
+}
+
+// Local tools (0.18.0, SC-4): which are here, installing one, and jobs
+// from the compiled-in list (tools.cpp). A page names a job and picks
+// among its options; it never names a program, a path or an argument.
+nlohmann::json Session::toolCommand(const std::string& op, const nlohmann::json& m) {
+  if (op == "tools") return {{"ok", true}, {"tools", tools::list()}};
+  if (op == "toolInstall" || op == "toolRemove") {
+    std::string id = m.value("tool", ""), code;
+    if (!tools::canInstall(id, code)) return {{"ok", false}, {"code", code}, {"error", code == "system" ? "this computer gets it from its own packages" : "not offered here"}};
+    std::lock_guard<std::mutex> g(toolMu_);
+    if (toolBusy_) return {{"ok", false}, {"code", "busy"}, {"error", "another install is running"}};
+    if (toolThread_.joinable()) toolThread_.join();
+    toolBusy_ = true;
+    bool remove = op == "toolRemove";
+    toolThread_ = std::thread([this, id, remove] {
+      std::string code, err;
+      auto last = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+      bool ok = tools::install(id, remove, [&](const std::string& line) {
+        if (std::chrono::steady_clock::now() - last < std::chrono::milliseconds(300)) return;
+        last = std::chrono::steady_clock::now();
+        conn_.sendText(nlohmann::json{{"event", "toolProgress"}, {"tool", id}, {"line", line}}.dump());
+      }, code, err);
+      nlohmann::json done = {{"event", "toolDone"}, {"tool", id}, {"ok", ok}, {"removed", remove}};
+      if (!ok) { done["code"] = code; done["error"] = err; }
+      toolBusy_ = false;
+      conn_.sendText(done.dump());
+    });
+    return {{"ok", true}, {"started", true}};
+  }
+  if (op == "jobStart") return jobs_->start(m);
+  int job = m.value("job", 0);
+  if (op == "jobCancel") return jobs_->cancel(job);
+  if (op == "jobClose") return jobs_->close(job);
+  if (op == "jobRead") {
+    if (!m.contains("output") || !m["output"].is_string()) return fail("bad output");
+    double off = m.value("offset", 0.0), len = m.value("length", double(tools::kMaxChunk));
+    if (!(off >= 0 && off <= 4294967295.0) || !(len >= 1 && len <= tools::kMaxChunk)) return fail("bad range");
+    std::vector<uint8_t> data;
+    uint64_t size = 0;
+    std::string err;
+    if (!jobs_->read(job, m["output"], uint64_t(off), uint32_t(len), data, size, err)) return {{"ok", false}, {"error", err}};
+    std::vector<uint8_t> b(12 + data.size());
+    std::memcpy(b.data(), "ORF1", 4);
+    uint32_t o32 = uint32_t(off), n32 = uint32_t(data.size());
+    for (int i = 0; i < 4; i++) { b[4 + i] = uint8_t(o32 >> (8 * i)); b[8 + i] = uint8_t(n32 >> (8 * i)); }
+    if (!data.empty()) std::memcpy(b.data() + 12, data.data(), data.size());
+    conn_.sendBinary(b);
+    return {{"ok", true}, {"size", size}, {"offset", o32}, {"length", n32}};
   }
   return fail("unknown op");
 }

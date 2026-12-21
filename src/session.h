@@ -12,6 +12,7 @@
 #include "config.h"
 #include "plugin.h"
 #include "server.h"
+#include "tools.h"
 
 namespace ob {
 
@@ -31,6 +32,7 @@ private:
   nlohmann::json castCommand(const std::string& op, const nlohmann::json& m);
   nlohmann::json watchCommand(const std::string& op, const nlohmann::json& m);
   nlohmann::json mediaCommand(const std::string& op, const nlohmann::json& m);
+  nlohmann::json toolCommand(const std::string& op, const nlohmann::json& m);
   void paired();   // authed_ is now true: hear about new files
   void closeLive();   // with audioMu_ held
   void playBlock(const std::vector<uint8_t>& d);
@@ -60,6 +62,11 @@ private:
   std::thread scanThread_;
   std::atomic<bool> scanCancel_{false}, scanning_{false};
   int watchListener_ = 0;   // watched folders (0.11.0): fileNew events
+  // local tools (0.18.0, SC-4): jobs of this page, one install at a time
+  std::unique_ptr<tools::Jobs> jobs_;
+  std::mutex toolMu_;
+  std::thread toolThread_;
+  std::atomic<bool> toolBusy_{false};
 };
 
 constexpr size_t kMaxOpen = 64;

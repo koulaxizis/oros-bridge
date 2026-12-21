@@ -27,6 +27,9 @@ if(NODE)
   add_test(NAME update
     COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/update.test.js)
   set_tests_properties(update PROPERTIES ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>")
+  add_test(NAME tools   # local tools (SC-4): fake shell tools, skipped on Windows
+    COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/tools.test.js)
+  set_tests_properties(tools PROPERTIES ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>")
   if(TARGET oros_test_asio)   # asio/ (Windows): the loopback ASIO driver, registered by the test
     set_property(TEST protocol APPEND PROPERTY ENVIRONMENT "OROS_TEST_ASIO_DRIVER=$<TARGET_FILE:oros_test_asio>")
   endif()

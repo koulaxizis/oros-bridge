@@ -200,6 +200,18 @@ ACE-Step, delete the `ace` folder in orOS Bridge's settings folder
 (`%APPDATA%\oros-bridge\ace` on Windows, `~/.config/oros-bridge/ace` on
 Linux) to get back about 25 GB.
 
+### Local tools for orOS apps (0.18.0)
+
+Some work is too heavy for a browser: shrinking a PDF for print, OCR with
+Greek, converting video, rendering a Blender scene, upscaling a picture on
+the graphics card. orOS apps can hand such a job to a tool on this computer
+through the bridge: Ghostscript, qpdf, ImageMagick, ExifTool, Tesseract,
+FFmpeg, Pandoc, Blender and Real-ESRGAN. Install them from orOS's Software
+Center (orOS Live USB, orOS Portable and installed orOS), with winget on
+Windows or from Flathub on Linux; each one has a guide in orOS Help. The
+bridge runs only the jobs it knows (for example "compress this PDF for
+print"), in a folder of its own that it deletes afterwards.
+
 ## Safety
 
 - It listens on `127.0.0.1` only, so other computers cannot reach it.
@@ -222,6 +234,12 @@ Linux) to get back about 25 GB.
   file the bridge told it about, while it is still the same file directly in
   a watched folder; links and the folders below are not followed, and
   nothing else on the disk is reachable.
+- Local tools: a page picks one of the bridge's own jobs and its options
+  from fixed lists; it never names a program, a path or an argument. Files
+  go to a folder of the job's own under the bridge's names, only of the
+  types the job takes; tools that could run what a file carries are held
+  back (Ghostscript `-dSAFER`, Pandoc `--sandbox`, Blender without the
+  file's scripts). Installs use winget or Flathub, for the listed tools only.
 
 ## Build
 
