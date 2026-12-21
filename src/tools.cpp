@@ -43,7 +43,7 @@ struct ToolDef {
 
 const std::vector<ToolDef>& defs() {
   static const std::vector<ToolDef> d = {
-      {"ghostscript", {"gs"}, nullptr, nullptr, nullptr, {"gswin64c.exe"}, {"gs/gs*/bin"}, "ArtifexSoftware.GhostScript",
+      {"ghostscript", {"gs"}, nullptr, nullptr, nullptr, {"gswin64c.exe"}, {"gs/gs*/bin"}, nullptr,
        {"--version"}, {"pdf-compress"}},
       {"qpdf", {"qpdf"}, nullptr, nullptr, nullptr, {"qpdf.exe"}, {"qpdf*/bin"}, "QPDF.QPDF", {"--version"}, {"pdf-check", "pdf-web"}},
       {"imagemagick", {"magick", "convert"}, nullptr, nullptr, nullptr, {"magick.exe"}, {"ImageMagick*"}, "ImageMagick.ImageMagick",
