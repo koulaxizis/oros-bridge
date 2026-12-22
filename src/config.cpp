@@ -208,6 +208,17 @@ void Config::setWatchList(const nlohmann::json& list) {
   save();
 }
 
+nlohmann::json Config::nearby() {
+  std::lock_guard<std::mutex> g(mu_);
+  auto v = data_.find("nearby");
+  return v != data_.end() && v->is_object() ? *v : nlohmann::json::object();
+}
+
+void Config::setNearby(const nlohmann::json& v) {
+  { std::lock_guard<std::mutex> g(mu_); data_["nearby"] = v; }
+  save();
+}
+
 const PluginInfo* Config::find(const std::string& id, PluginInfo& out) {
   for (auto& p : plugins())
     if (p.id == id) { out = p; return &out; }

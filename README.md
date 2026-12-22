@@ -212,9 +212,26 @@ Windows or from Flathub on Linux; each one has a guide in orOS Help. The
 bridge runs only the jobs it knows (for example "compress this PDF for
 print"), in a folder of its own that it deletes afterwards.
 
+### Files to and from phones and computers nearby (0.19.0)
+
+orOS can send files to, and get files from, any phone or computer on the
+same Wi-Fi that runs [LocalSend](https://localsend.org) (Android, iPhone,
+Windows, macOS, Linux) or orOS, with no internet and no account: the
+bridge speaks the open LocalSend v2 protocol. It is off until you turn it
+on in orOS (Transfer › Nearby). Then this computer shows up in LocalSend as
+"orOS · <computer name>"; every file someone sends is asked in orOS first
+(nobody in orOS, or no answer within a minute, is a no), and what you accept
+goes to `Downloads/orOS Nearby`, where orOS can take it into Files.
+Windows may ask once whether the bridge may use the private network.
+
 ## Safety
 
-- It listens on `127.0.0.1` only, so other computers cannot reach it.
+- It listens on `127.0.0.1` only, so other computers cannot reach it. The
+  one exception is files nearby (0.19.0), off until you turn it on: then the
+  bridge also answers LocalSend on the home network (port 53317), only the
+  LocalSend routes, only from home network addresses, and every transfer is
+  asked in orOS. Sending to a device over HTTPS goes only to the certificate
+  that device announced.
 - Only pages from `https://useoros.online` may connect, and only after the
   code shown on this computer was typed in (three wrong codes end a code).
 - Each plugin file is first opened in a separate process, so a plugin that

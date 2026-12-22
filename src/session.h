@@ -13,6 +13,7 @@
 #include "plugin.h"
 #include "server.h"
 #include "tools.h"
+#include "nearby.h"
 
 namespace ob {
 
@@ -33,6 +34,7 @@ private:
   nlohmann::json watchCommand(const std::string& op, const nlohmann::json& m);
   nlohmann::json mediaCommand(const std::string& op, const nlohmann::json& m);
   nlohmann::json toolCommand(const std::string& op, const nlohmann::json& m);
+  nlohmann::json nearbyCommand(const std::string& op, const nlohmann::json& m);
   void paired();   // authed_ is now true: hear about new files
   void closeLive();   // with audioMu_ held
   void playBlock(const std::vector<uint8_t>& d);
@@ -67,6 +69,9 @@ private:
   std::mutex toolMu_;
   std::thread toolThread_;
   std::atomic<bool> toolBusy_{false};
+  // files nearby (0.19.0, LocalSend): asks and received files, and this page's sends
+  int nearbyListener_ = 0;
+  std::unique_ptr<nearby::Sends> sends_;
 };
 
 constexpr size_t kMaxOpen = 64;

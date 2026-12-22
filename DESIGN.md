@@ -12,7 +12,7 @@ native code, so a separate program hosts them and Studio talks to it.
    worklet, a Worker and a WebSocket: fine at rest, rare dropouts when the
    page is busy. A live mode (latency reported as plugin delay) can come
    later on the same protocol.
-2. **127.0.0.1 only**, port 47621. A request must name `127.0.0.1:port` or
+2. **127.0.0.1 only**, port 47621 (files nearby, decision 26, is the one exception, off by default). A request must name `127.0.0.1:port` or
    `localhost:port` as its Host (no DNS rebinding) and come from a listed
    Origin (`https://useoros.online`, `https://www.useoros.online`, plus
    `--allow-origin` for development). `/status` answers allowed pages with
@@ -424,6 +424,63 @@ native code, so a separate program hosts them and Studio talks to it.
    `system` (the system's packages or orOS USB's Software Center). Never
    sudo, never apt, never a download of its own.
 
+26. **Files nearby: LocalSend v2 (0.19.0, orOS ΑΥΤ-7).** Chris 2026-12-21
+   (card ΑΥΤ-7): files between devices on one network without the internet
+   or an account. orOS speaks the open
+   [LocalSend v2 protocol](https://github.com/localsend/protocol) (our own
+   code, `src/nearby.cpp`, `src/nearby_net.cpp`), so every phone and computer
+   with LocalSend (Android, iPhone, Windows, macOS, Linux) is a peer. This is
+   the one exception to decision 2: **off by default**; a paired page
+   (`nearbySet`) or `--nearby` turns it on and the choice is kept in
+   config.json (`nearby`: {on, fp}). On, the bridge binds TCP and UDP
+   0.0.0.0:53317 (`--nearby-port`); a TCP port held by LocalSend itself on this
+   computer is `busy`. **Discovery**: an announcement (`announce: true`) to
+   224.0.0.167:53317 out of every home-network interface when it is turned
+   on and when a page asks `nearbyDevices` with `full`; an announcement heard
+   is answered by UDP with `announce: false` (the protocol's fallback, so the
+   bridge never needs to reach a device to be seen), `register` bodies count
+   too. Only private IPv4 senders (RFC 1918, link-local, loopback); a page
+   sees a device's id (16 hex of its fingerprint's SHA-256), alias, model,
+   type and whether it is secure, never its address. **Receiving**: the
+   bridge serves only `info`, `register`, `prepare-upload`, `upload` and
+   `cancel` under `/api/localsend/v2/`, as plain HTTP (`protocol: "http"`,
+   the fingerprint a random 32-hex string; LocalSend senders use the
+   receiver's protocol). Each `prepare-upload` (1 MB JSON, at most 1000
+   files) becomes a `nearbyAsk` event to every paired page; the first
+   `nearbyAnswer` decides; no page, or none within 60 s, is 403. One sender
+   at a time (409 while an ask or a transfer is open; a transfer with no
+   traffic for 2 minutes is over). Tokens are per file, an upload must come
+   from the address that asked, with the declared `Content-Length`, once per
+   file; a `sha256` that was given is checked (422). A file name may carry
+   folders (LocalSend sends folders that way): each part is cleaned (no
+   control or `<>:"|?*` characters, no trailing dots or spaces, Windows
+   device names get `_`, no hidden names, 200 bytes), `..` and empty parts
+   go, at most 8 folders. Files are written as `.<name>.<rand>.part` and
+   renamed to a free name ("name (2).ext") in `<Downloads>/orOS Nearby`
+   (`--nearby-dir`); a page hears `nearbyProgress`, `nearbyFile` (key, name,
+   from, size, at; never the path) and `nearbyDone`, and reads a file with
+   `nearbyRead` while it still has the size and time it arrived with (the last
+   100). **Sending**: `nearbySend` names a device and the files (name, size
+   up to 4 GB each, type); the bridge sends `prepare-upload` (with `pin` when
+   the page gives one) and answers `nearbySendState` (accepted with the
+   files the device took, declined, failed with `pin`, `busy`,
+   `fingerprint`, `unreachable`); the page then sends each accepted file in
+   `ORN1` blocks, in order, and each block goes straight into the open
+   `upload` request (no copy on disk). A device that announced `https` is
+   reached over TLS, and the only check is LocalSend's own: the certificate's
+   SHA-256 must be the fingerprint it announced. Windows: WinHTTP, the
+   certificate is read after the handshake and before any byte of the body.
+   Linux and macOS: libcurl loaded at run time (as the updater, decision 15);
+   a `GET info` that carries nothing reads the certificate (CERTINFO), and its
+   public key is pinned (`CURLOPT_PINNEDPUBLICKEY`) for `prepare-upload` and
+   every upload, so a device with another certificate never sees a file name.
+   No libcurl: a secure device answers `tls`. At most 4 sends per page; a
+   page that goes cancels its sends (`cancel` to the device). Honest limits:
+   the bridge has no TLS server of its own, so it receives over HTTP on the
+   home network (as LocalSend does with encryption off); the browser
+   download API (`prepare-download`) and LocalSend's PIN for receiving are
+   not offered; the bridge's window does not show asks yet (orOS does).
+
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
 Text messages are JSON. A command carries `op` and an optional `id`; the
@@ -483,8 +540,15 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `jobStart` | `action`, `inputs`: [{name, size}] (1..16, the job's file types, 1 byte..4 GB), `options`? | `job`, `chunk`; then `ORU1` blocks, events `jobPut` {job, input, received}; when every input is in, `jobProgress` {job, step, pct?}, then `jobDone` {job, outputs: [{name, size}], clean? (`pdf-check`)} or `jobError` {job, code, error}; `code` notool, options, upload, cancelled, nostart, timeout, failed |
 | `jobRead` | `job`, `output`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length` |
 | `jobCancel` / `jobClose` | `job` | close also deletes the job's folder |
-
-Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), tools (0.18.0)} on connect, `scanning`,
+| `nearby` | | `state` (`off` \| `on` \| `busy`), `alias`, `folder`, `devices`, `received` (0.19.0) |
+| `nearbySet` | `on` | `state`; `code` busy (port 53317 is held), other |
+| `nearbyDevices` | `full`? | `state`, `devices`: [{id, alias, model, type (`mobile` \| `desktop` \| `web` \| `headless` \| `server`), secure, seen}] |
+| `nearbyAnswer` | `ask`, `accept` | the answer to a `nearbyAsk`; `accept: false` on a transfer already coming stops it; `code` gone |
+| `nearbyRead` | `key`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length`; `code` notfound, changed, unreadable |
+| `nearbySend` | `device`, `files`: [{name, size (≤ 4 GB), type?}] (1..1000), `pin`? | `send`, `chunk`; then `nearbySendState` {send, state (`accepted` \| `declined` \| `failed` \| `done`), files? (indexes it took), code?}; `ORN1` blocks; `nearbyPut` {send, file, received}, `nearbySent` {send, file, ok, code?}, `nearbySendDone` {send, sent, failed: [{file, code}]}; `code` off, notfound, busy, bad |
+| `nearbyCancel` | `send` | `cancelled` (the device hears `cancel`) |
+Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), tools (0.18.0), nearby (0.19.0)} on connect, `scanning`,
+`nearbyAsk` {ask, from {alias, model, type}, files (first 200: name, size, type), count, total}, `nearbyProgress` {ask, name, received, size}, `nearbyFile` {ask, file}, `nearbyDone` {ask, received, failed}, `nearbyCancelled` {ask, reason (`timeout` \| `sender` \| `here`)} (0.19.0, to every paired page),
 `fileNew` {file} (a new file in a watched folder, as in `watched`),
 `editorClosed`, `renderError` {h, seq, error}, `levels` {peaks (one per
 input channel), running, pos, live? {h, on, peak, slow, failed}}, `audioError` {offset, error} for a bad
@@ -501,6 +565,12 @@ A watched file is read in blocks:
 
 ```
 "ORF1" | u32 offset | u32 length | length bytes
+```
+
+A file to send goes in blocks, in order, file by file (0.19.0):
+
+```
+"ORN1" | u32 send | u32 file | u32 offset | bytes
 ```
 
 A job's input goes up in blocks, in order (0.18.0):
@@ -616,3 +686,19 @@ listed tools. Real tools, winget and Flathub are tested by hand and in orOS
 USB's CI (the archive installs). build.yml also makes the .deb, .rpm and AppImage, installs the .deb and runs
 both. Real cards and keyboards, the bridge's own window and real plugin
 windows are tested by hand.
+`tests/nearby.test.js` (0.19.0) runs a fake LocalSend device (Node: UDP
+announcements, the HTTP routes, and with openssl an HTTPS one with its own
+self-signed certificate plus an impostor that announces another
+fingerprint), reached by unicast (`--nearby-peer`) so no multicast is needed:
+off at first and no port open, on and kept; announcements answered and the
+device listed without address or fingerprint, `register`, its own
+fingerprint ignored; an incoming transfer asked in the page, a second sender
+refused meanwhile, wrong tokens and sessions refused, two files landing (one
+named `../../Photos/CON.jpg`, which lands as `Photos/_CON.jpg`), no `.part`
+left, read back in blocks, a changed file not read; no, a wrong sha256
+(422, nothing kept), the sender's cancel, bad bodies, and no page open (403);
+sending over HTTP three files (one empty, one in a folder), a no, a PIN,
+part accepted, blocks out of order, cancel; over HTTPS to the right
+certificate, and to the impostor nothing (`fingerprint`, no `prepare-upload`
+reached it); off closes the port. Real LocalSend apps, multicast on real
+Wi-Fi and Windows' firewall prompt are tested by hand.

@@ -20,13 +20,16 @@ namespace ob {
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
                           {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
-                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}};
+                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}, {"nearby", true}};
   conn_.sendText(hello.dump());
   jobs_ = std::make_unique<tools::Jobs>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
+  sends_ = std::make_unique<nearby::Sends>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
 }
 
 Session::~Session() {
   if (watchListener_) watch::unlisten(watchListener_);   // before anything goes: no event is sent after this
+  if (nearbyListener_) nearby::unlisten(nearbyListener_);
+  sends_.reset();   // tells the devices that what was going stops
   jobs_.reset();   // stops running jobs and deletes their folders
   {
     std::lock_guard<std::mutex> g(toolMu_);
@@ -87,6 +90,8 @@ void Session::paired() {
     watchListener_ = watch::listen([this](const WatchedFile& f) {
       conn_.sendText(nlohmann::json{{"event", "fileNew"}, {"file", f}}.dump());
     });
+  if (!nearbyListener_)
+    nearbyListener_ = nearby::listen([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
 }
 
 nlohmann::json Session::command(const nlohmann::json& m) {
@@ -164,6 +169,7 @@ nlohmann::json Session::command(const nlohmann::json& m) {
   if (op.rfind("watch", 0) == 0 || op == "fileRead" || op == "print") return watchCommand(op, m);
   if (op.rfind("media", 0) == 0 || op.rfind("cd", 0) == 0) return mediaCommand(op, m);
   if (op.rfind("tool", 0) == 0 || op.rfind("job", 0) == 0) return toolCommand(op, m);
+  if (op.rfind("nearby", 0) == 0) return nearbyCommand(op, m);
 
   // ----- open plugins -----
   if (op == "open") {
@@ -515,6 +521,7 @@ void Session::onBinary(const std::vector<uint8_t>& d) {
   if (!authed_) { error(0, 0, "not paired"); return; }
   if (d.size() >= 16 && std::memcmp(d.data(), "ORP1", 4) == 0) { playBlock(d); return; }
   if (d.size() >= 16 && std::memcmp(d.data(), "ORU1", 4) == 0) { jobs_->put(d); return; }
+  if (d.size() >= 16 && std::memcmp(d.data(), "ORN1", 4) == 0) { sends_->put(d); return; }
   if (d.size() < 20 || std::memcmp(d.data(), "ORB1", 4) != 0) { error(0, 0, "bad block"); return; }
   uint32_t h = u32(4), seq = u32(8), frames = u32(12), nch = u16(16), nev = u16(18);
   auto it = open_.find(int(h));
@@ -886,6 +893,53 @@ nlohmann::json Session::toolCommand(const std::string& op, const nlohmann::json&
     conn_.sendBinary(b);
     return {{"ok", true}, {"size", size}, {"offset", o32}, {"length", n32}};
   }
+  return fail("unknown op");
+}
+
+// Files nearby (0.19.0, DESIGN decision 26): LocalSend v2 on the home
+// network. A page turns it on or off, lists the devices heard, answers
+// each transfer that comes in, reads the files that came, and sends files.
+nlohmann::json Session::nearbyCommand(const std::string& op, const nlohmann::json& m) {
+  auto devs = [](bool full) {
+    auto list = nlohmann::json::array();
+    for (auto& d : nearby::devices(full)) list.push_back(nearby::toJson(d));
+    return list;
+  };
+  auto got = [] {
+    auto list = nlohmann::json::array();
+    for (auto& r : nearby::recent()) list.push_back(nearby::toJson(r));
+    return list;
+  };
+  if (op == "nearby")
+    return {{"ok", true}, {"state", nearby::state()}, {"alias", nearby::alias()}, {"folder", nearby::folder()},
+            {"devices", devs(false)}, {"received", got()}};
+  if (op == "nearbySet") {
+    if (!m.contains("on") || !m["on"].is_boolean()) return fail("bad on");
+    std::string err;
+    if (!nearby::setOn(m["on"].get<bool>(), err)) return {{"ok", false}, {"code", nearby::state() == "busy" ? "busy" : "other"}, {"error", err}};
+    return {{"ok", true}, {"state", nearby::state()}};
+  }
+  if (op == "nearbyDevices") return {{"ok", true}, {"state", nearby::state()}, {"devices", devs(m.value("full", false))}};
+  if (op == "nearbyAnswer") {
+    if (!m.contains("ask") || !m["ask"].is_string() || !m.contains("accept") || !m["accept"].is_boolean()) return fail("bad answer");
+    bool ok = nearby::answer(m["ask"], m["accept"]);
+    return ok ? nlohmann::json{{"ok", true}} : nlohmann::json{{"ok", false}, {"code", "gone"}, {"error", "that transfer is over"}};
+  }
+  if (op == "nearbyRead") {
+    if (!m.contains("key") || !m["key"].is_string()) return fail("bad key");
+    std::string key = m["key"];
+    if (key.size() != 16 || key.find_first_not_of("0123456789abcdef") != std::string::npos) return fail("bad key");
+    double off = m.value("offset", 0.0), len = m.value("length", double(nearby::kMaxChunk));
+    if (!(off >= 0 && off <= 4294967295.0) || !(len >= 1 && len <= nearby::kMaxChunk)) return fail("bad range");
+    std::vector<uint8_t> data;
+    uint64_t size = 0;
+    std::string err;
+    if (!nearby::read(key, uint64_t(off), uint32_t(len), data, size, err)) return {{"ok", false}, {"code", err}, {"error", "the file cannot be read: " + err}};
+    conn_.sendBinary(orf1(uint64_t(off), data));
+    return {{"ok", true}, {"size", size}, {"offset", uint32_t(off)}, {"length", uint32_t(data.size())}};
+  }
+  if (op == "nearbySend") return sends_->start(m);
+  if (op == "nearbyCancel") return sends_->cancel(m.value("send", 0));
   return fail("unknown op");
 }
 }
