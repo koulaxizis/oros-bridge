@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <random>
 #include <regex>
 #include <set>
@@ -160,6 +161,8 @@ void globDirs(const fs::path& base, const std::string& pattern, std::vector<fs::
 
 std::vector<fs::path> flatpakDirs(const std::string& ref) {
   std::vector<fs::path> out;
+  // --test-tools: a fake installation under the test folder, nothing else.
+  if (!testDir().empty()) return {fs::u8path(testDir()) / "flatpak/app" / ref / "current/active/files"};
   std::string home = env("HOME");
   if (!home.empty()) out.push_back(fs::u8path(home) / ".local/share/flatpak/app" / ref / "current/active/files");
   out.push_back(fs::path("/var/lib/flatpak/app") / ref / "current/active/files");
@@ -196,7 +199,7 @@ Found locate(const ToolDef& d) {
   for (auto b : d.bins)
     for (auto& dir : pathDirs())
       if (isFile(dir / b) && access((dir / b).c_str(), X_OK) == 0) { f.exe = dir / b; return f; }
-  if (d.flatpak && testDir().empty())
+  if (d.flatpak)
     for (auto& p : flatpakDirs(d.flatpak)) {
       std::error_code ec;
       if (fs::is_directory(p, ec)) { f.flatpak = d.flatpak; return f; }
@@ -355,9 +358,28 @@ std::vector<std::string> command(const Found& f, const ToolDef& d, const fs::pat
   return {f.exe.u8string()};
 }
 
+// A flatpak's version, from the newest <release> of its metainfo
+// (releases are listed newest first). Read from disk: running the
+// flatpak only to ask would start its whole sandbox.
+std::string flatpakVersion(const std::string& ref) {
+  for (auto& dir : flatpakDirs(ref)) {
+    for (auto rel : {"share/metainfo/" + ref + ".metainfo.xml", "share/appdata/" + ref + ".appdata.xml"}) {
+      std::ifstream in(dir / fs::u8path(rel), std::ios::binary);
+      if (!in) continue;
+      std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      if (xml.size() > (4u << 20)) continue;
+      std::smatch m;
+      if (std::regex_search(xml, m, std::regex("<release\\b[^>]*\\bversion=\"([0-9][0-9A-Za-z.+~-]{0,40})\"")))
+        return m[1];
+    }
+  }
+  return "";
+}
+
 // The version a tool prints first, kept per program and its time.
 std::string versionOf(const Found& f, const ToolDef& d) {
-  if (d.versionArgs.empty() || f.flatpak) return "";
+  if (f.flatpak) return flatpakVersion(f.flatpak);
+  if (d.versionArgs.empty()) return "";
   static std::mutex mu;
   static std::map<std::string, std::pair<fs::file_time_type, std::string>> cache;
   std::error_code ec;

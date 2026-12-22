@@ -228,3 +228,20 @@ test("toolInstall: only listed tools, and only where the bridge installs", { ski
   assert.equal((await c.cmd({ op: "toolInstall", tool: "ghostscript" })).code, "system");
   c.close();
 });
+
+test("a flatpak tool says its version from its metainfo, without running", { skip: SKIP }, async () => {
+  const files = path.join(toolDir, "flatpak/app/org.blender.Blender/current/active/files");
+  fs.mkdirSync(path.join(files, "share/metainfo"), { recursive: true });
+  fs.writeFileSync(path.join(files, "share/metainfo/org.blender.Blender.metainfo.xml"),
+    '<component><releases><release version="4.5.3" date="2026-10-01"/><release version="4.5.2"/></releases></component>');
+  try {
+    const c = await paired();
+    const by = Object.fromEntries((await c.cmd({ op: "tools" })).tools.map((t) => [t.id, t]));
+    assert.equal(by.blender.found, true);
+    assert.equal(by.blender.flatpak, true);
+    assert.equal(by.blender.version, "4.5.3");
+    c.close();
+  } finally {
+    fs.rmSync(path.join(toolDir, "flatpak"), { recursive: true, force: true });
+  }
+});
