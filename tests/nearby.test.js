@@ -377,14 +377,17 @@ test("nearby: send over https only to the certificate the device announced", { s
   impostor.announce();
   await new Promise((r) => setTimeout(r, 300));
   const devs = (await c.cmd({ op: "nearbyDevices" })).devices;
-  const good = devs.find((x) => x.alias === "Fake Phone (secure)" && x.secure);
+  // both announce the same alias: the device id is the start of the SHA-256 of the fingerprint
+  const goodId = crypto.createHash("sha256").update(tlsOpts.fp).digest("hex").slice(0, 16);
+  const good = devs.find((x) => x.id === goodId && x.secure);
   assert.ok(good);
   const files = [{ name: "s.txt", data: crypto.randomBytes(150000) }];
   const r = await sendTo(c, good.id, files);
   assert.deepEqual(r.done.sent, [0]);
   assert.deepEqual(secure.uploads.f0, files[0].data);
   // same alias, another fingerprint: the device with this certificate is not it
-  const bad = devs.filter((x) => x.secure && x.id !== good.id)[0];
+  const badId = crypto.createHash("sha256").update(impostor.fp).digest("hex").slice(0, 16);
+  const bad = devs.find((x) => x.secure && x.id === badId);
   assert.ok(bad);
   const before = impostor.prepared.length;
   const r2 = await sendTo(c, bad.id, files);

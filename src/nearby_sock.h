@@ -65,6 +65,27 @@ inline bool sendAll(sock_t s, const void* data, size_t n) {
   return true;
 }
 
+// Ends an answered request: sends FIN first, then reads what the other side
+// still sends (an upload refused before its body was read) for a little
+// while, so the answer is not lost to a reset. Windows discards an answer
+// still unread by the other side when a socket closes with data unread.
+inline void closeGently(sock_t s) {
+#ifdef _WIN32
+  shutdown(s, SD_SEND);
+#else
+  shutdown(s, SHUT_WR);
+#endif
+  timeouts(s, 2000);
+  char buf[4096];
+  size_t n = 0;
+  while (n < (size_t(1) << 20)) {
+    int k = ::recv(s, buf, int(sizeof buf), 0);
+    if (k <= 0) break;
+    n += size_t(k);
+  }
+  closeSock(s);
+}
+
 // Connects within ms; kBad when it could not.
 sock_t connectTcp(const std::string& ip, int port, int ms);
 }  // namespace sock

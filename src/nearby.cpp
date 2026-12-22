@@ -652,7 +652,7 @@ void tcpLoop(int myGen, sock_t l) {
     live++;
     std::thread([c, ipS = std::string(ip)] {
       handle(c, ipS);
-      closeSock(c);
+      closeGently(c);
       live--;
     }).detach();
   }
