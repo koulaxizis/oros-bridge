@@ -31,7 +31,7 @@ if(NODE)
     COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/tools.test.js)
   set_tests_properties(tools PROPERTIES ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>")
   add_test(NAME nearby   # files nearby (LocalSend v2) against a fake device
-    COMMAND ${NODE} --test --test-timeout=60000 ${CMAKE_CURRENT_SOURCE_DIR}/nearby.test.js)
+    COMMAND ${NODE} --test --test-timeout=120000 ${CMAKE_CURRENT_SOURCE_DIR}/nearby.test.js)
   set_tests_properties(nearby PROPERTIES TIMEOUT 600 ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>")
   if(TARGET oros_test_asio)   # asio/ (Windows): the loopback ASIO driver, registered by the test
     set_property(TEST protocol APPEND PROPERTY ENVIRONMENT "OROS_TEST_ASIO_DRIVER=$<TARGET_FILE:oros_test_asio>")

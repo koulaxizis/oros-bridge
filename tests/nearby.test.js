@@ -95,7 +95,7 @@ function makeCert() {
   try {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), "oros-ls-cert-"));
     execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", path.join(d, "k.pem"), "-out", path.join(d, "c.pem"),
-      "-days", "2", "-subj", "/CN=LocalSend User"], { stdio: "ignore" });
+      "-days", "2", "-subj", "/CN=LocalSend User"], { stdio: "ignore", timeout: 20000 });
     const cert = fs.readFileSync(path.join(d, "c.pem")), key = fs.readFileSync(path.join(d, "k.pem"));
     return { cert, key, fp: new crypto.X509Certificate(cert).fingerprint256.replace(/:/g, "") };
   } catch { return null; }
@@ -119,18 +119,20 @@ test.before(async () => {
     "--nearby-dir", inbox, "--nearby-peer", "127.0.0.1:" + peer.port];
   if (secure) args.push("--nearby-peer", "127.0.0.1:" + secure.port, "--nearby-peer", "127.0.0.1:" + impostor.port);
   proc = spawn(BRIDGE, args, { stdio: ["ignore", "pipe", "inherit"] });
-  await new Promise((res, rej) => {
+  // each step says where it stopped, with what the bridge printed (a CI log is all there is)
+  const within = (what, ms, p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + " took over " + ms + " ms; bridge said:\n" + out)), ms).unref())]);
+  await within("start", 20000, new Promise((res, rej) => {
     proc.on("exit", (c) => rej(new Error("bridge exited " + c)));
     proc.stdout.on("data", (d) => {
       out += d;
       const m = /ready on 127\.0\.0\.1:(\d+)/.exec(out);
       if (m && !port) { port = +m[1]; res(); }
     });
-  });
-  const c = await Client.open({ origin: ORIGIN, at: port });
-  await c.cmd({ op: "pair" });
-  await new Promise((r) => { const t = setInterval(() => { if (/Pairing code: \d{6}/.test(out)) { clearInterval(t); r(); } }, 25); });
-  token = (await c.cmd({ op: "pair", code: /Pairing code: (\d{6})/.exec(out)[1] })).token;
+  }));
+  const c = await within("connect", 10000, Client.open({ origin: ORIGIN, at: port }));
+  await within("pair request", 10000, c.cmd({ op: "pair" }));
+  await within("pairing code", 10000, new Promise((r) => { const t = setInterval(() => { if (/Pairing code: \d{6}/.test(out)) { clearInterval(t); r(); } }, 25); }));
+  token = (await within("pair", 10000, c.cmd({ op: "pair", code: /Pairing code: (\d{6})/.exec(out)[1] }))).token;
   c.close();
 });
 test.after(() => {
