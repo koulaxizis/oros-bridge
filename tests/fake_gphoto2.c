@@ -3,7 +3,8 @@
  * a "photo" whose bytes name the settings it was taken with.
  *   FAKE_GP_CLAIM=1   opening a camera fails as "claimed by another program"
  *   FAKE_GP_SIZE=n    the photo is n bytes (default 3000000, so it comes in
- *                     more than one frame) */
+ *                     more than one frame)
+ *   FAKE_GP_FILE=path the photo is this file (a real JPEG for a page test) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,6 +132,19 @@ EXPORT int gp_file_unref(CameraFile* f) { free(f->data); free(f); return 0; }
 EXPORT int gp_camera_file_get(Camera* c, const char* folder, const char* name, int type, CameraFile* f, GPContext* x) {
   (void)c; (void)folder; (void)x;
   if (type != 1) return -1;
+  const char* real = getenv("FAKE_GP_FILE");
+  if (real && *real) {
+    FILE* fp = fopen(real, "rb");
+    if (!fp) return -1;
+    fseek(fp, 0, SEEK_END);
+    long len = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (len <= 0) { fclose(fp); return -1; }
+    f->data = malloc((size_t)len);
+    f->size = (unsigned long)fread(f->data, 1, (size_t)len, fp);
+    fclose(fp);
+    return 0;
+  }
   const char* sz = getenv("FAKE_GP_SIZE");
   unsigned long n = sz ? strtoul(sz, NULL, 10) : 3000000ul;
   if (n < 64) n = 64;
