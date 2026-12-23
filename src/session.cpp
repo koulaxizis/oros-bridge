@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <thread>
 #include "base64.h"
+#include "camera.h"
 #include "cast.h"
 #include "cd.h"
 #include "media.h"
@@ -20,7 +21,7 @@ namespace ob {
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
                           {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
-                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}, {"nearby", true}};
+                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}, {"nearby", true}, {"camera", true}};
   conn_.sendText(hello.dump());
   jobs_ = std::make_unique<tools::Jobs>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
   sends_ = std::make_unique<nearby::Sends>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
@@ -39,6 +40,10 @@ Session::~Session() {
   {
     std::lock_guard<std::mutex> g(scanMu_);
     if (scanThread_.joinable()) scanThread_.join();
+  }
+  {
+    std::lock_guard<std::mutex> g(camMu_);
+    if (camThread_.joinable()) camThread_.join();   // a photo being taken is finished first
   }
   meterQuit_ = true;
   if (meterThread_.joinable()) meterThread_.join();
@@ -165,6 +170,7 @@ nlohmann::json Session::command(const nlohmann::json& m) {
   if (op.rfind("audio", 0) == 0 || op == "takeRead") return audioCommand(op, m);
   if (op.rfind("live", 0) == 0 || op.rfind("midi", 0) == 0) return liveCommand(op, m);
   if (op == "scanners" || op == "scanStart" || op == "scanCancel") return scanCommand(op, m);
+  if (op == "cameras" || op == "cameraSettings" || op == "cameraShoot") return cameraCommand(op, m);
   if (op == "renderers" || op.rfind("cast", 0) == 0 || op == "bluetoothSettings") return castCommand(op, m);
   if (op.rfind("watch", 0) == 0 || op == "fileRead" || op == "print") return watchCommand(op, m);
   if (op.rfind("media", 0) == 0 || op.rfind("cd", 0) == 0) return mediaCommand(op, m);
@@ -665,6 +671,80 @@ nlohmann::json Session::scanCommand(const std::string& op, const nlohmann::json&
     conn_.sendText(ev.dump());
   });
   return {{"ok", true}};
+}
+
+// Cameras (0.19.0, TETHER-1): list them, read their settings, take a photo.
+// A photo comes as "ORC1" frames, then a cameraShot event (or cameraError):
+//   "ORC1" | u32 shot | u32 offset | u32 total | at most 1 MB of the file
+// A copy stays in <Downloads>/orOS Tether. One camera call at a time.
+nlohmann::json Session::cameraCommand(const std::string& op, const nlohmann::json& m) {
+  if (op == "cameras") {
+    std::vector<camera::Info> list;
+    camera::Error err;
+    auto out = nlohmann::json::array();
+    std::lock_guard<std::mutex> g(camMu_);
+    if (shooting_) return fail("busy");
+    if (!camera::list(list, err)) return {{"ok", true}, {"cameras", out}, {"missing", {{{"code", err.code}, {"error", err.text}}}}};
+    for (auto& c : list) out.push_back(camera::toJson(c));
+    return {{"ok", true}, {"cameras", out}, {"missing", nlohmann::json::array()}};
+  }
+  if (!m.contains("camera") || !m["camera"].is_string()) return fail("bad camera");
+  std::string id = m["camera"];
+  if (id.empty() || id.size() > 300) return fail("bad camera");
+  if (op == "cameraSettings") {
+    std::lock_guard<std::mutex> g(camMu_);
+    if (shooting_) return fail("busy");
+    std::vector<camera::Setting> list;
+    camera::Error err;
+    if (!camera::settings(id, list, err)) return {{"ok", false}, {"error", err.text}, {"code", err.code}};
+    auto out = nlohmann::json::array();
+    for (auto& s : list) out.push_back(camera::toJson(s));
+    return {{"ok", true}, {"settings", out}};
+  }
+  // cameraShoot { camera, set: { iso | aperture | shutter: value } }
+  std::vector<std::pair<std::string, std::string>> set;
+  if (m.contains("set")) {
+    if (!m["set"].is_object()) return fail("bad set");
+    for (auto& kv : m["set"].items()) {
+      if (kv.key() != "iso" && kv.key() != "aperture" && kv.key() != "shutter") return fail("bad set");
+      if (!kv.value().is_string() || kv.value().get<std::string>().size() > 64) return fail("bad set");
+      set.emplace_back(kv.key(), kv.value().get<std::string>());
+    }
+  }
+  std::lock_guard<std::mutex> g(camMu_);
+  if (shooting_) return fail("busy");
+  if (camThread_.joinable()) camThread_.join();
+  shooting_ = true;
+  uint32_t shot = ++shots_;
+  camThread_ = std::thread([this, id, set, shot] {
+    std::vector<uint8_t> bytes;
+    std::string name;
+    camera::Error err;
+    nlohmann::json ev;
+    if (camera::shoot(id, set, bytes, name, err)) {
+      std::string kept = camera::keep(bytes, name);
+      const size_t chunk = 1u << 20, total = bytes.size();
+      for (size_t off = 0; off < total; off += chunk) {
+        size_t k = std::min(chunk, total - off);
+        std::vector<uint8_t> out(16 + k);
+        std::memcpy(out.data(), "ORC1", 4);
+        for (int i = 0; i < 4; i++) {
+          out[4 + i] = uint8_t(shot >> (8 * i));
+          out[8 + i] = uint8_t(uint32_t(off) >> (8 * i));
+          out[12 + i] = uint8_t(uint32_t(total) >> (8 * i));
+        }
+        std::memcpy(out.data() + 16, bytes.data() + off, k);
+        conn_.sendBinary(out);
+      }
+      ev = {{"event", "cameraShot"}, {"shot", shot}, {"name", name}, {"size", total},
+            {"kept", !kept.empty()}, {"folder", kept.empty() ? "" : std::filesystem::u8path(kept).parent_path().filename().u8string()}};
+    } else {
+      ev = {{"event", "cameraError"}, {"shot", shot}, {"code", err.code}, {"error", err.text}};
+    }
+    shooting_ = false;
+    conn_.sendText(ev.dump());
+  });
+  return {{"ok", true}, {"shot", shot}};
 }
 
 // TVs and speakers on the network (0.10.0): list them, send a stream, play,

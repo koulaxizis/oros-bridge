@@ -481,6 +481,33 @@ native code, so a separate program hosts them and Studio talks to it.
    download API (`prepare-download`) and LocalSend's PIN for receiving are
    not offered; the bridge's window does not show asks yet (orOS does).
 
+27. **Cameras on a USB cable (0.19.0, orOS TETHER-1).** Chris 2026-12-21
+   (ΠΡΦ-5 card, tethering through the bridge with gphoto2): orOS Photo Lab
+   takes a photo with a camera on a cable and opens it. Linux and orOS USB:
+   libgphoto2 (LGPL-2.1, `libgphoto2.so.6`, the 2.5 series) is loaded at run
+   time like SANE (`src/camera.cpp`), so no gphoto2 code is in the bridge
+   and nothing breaks without it (the list says `nogphoto2`). Only opaque
+   pointers, ints, strings and `CameraFilePath` cross the interface: a
+   camera is chosen by its port (`gp_camera_set_port_info`) and gphoto2
+   finds the model itself, so no `CameraAbilities` struct (whose layout we
+   would have to copy) is ever passed. Every call opens the camera and lets
+   it go (another program can use it in between) under one lock, because
+   libgphoto2 is not thread safe. `cameras` lists what `gp_camera_autodetect`
+   finds on `usb:`, `ptpip:` and `serial:` ports (id `<model>@<port>`, at most
+   32); `cameraSettings` reads ISO (`iso`, `isospeed`), aperture (`aperture`,
+   `f-number`, `fnumber`) and shutter speed (`shutterspeed`, `shutterspeed2`,
+   `exposuretime`) with their choices; `cameraShoot` sets only values the
+   camera offers (others are left as they are), takes one photo in its own
+   thread, sends it as `ORC1` frames (1 MB) and `cameraShot` {shot, name,
+   size, kept, folder} or `cameraError` {code: claimed (another program,
+   such as the file manager, holds the camera), busy, gone, unsupported,
+   other}. The camera's file name is reduced to its base name and safe
+   characters, and a copy is kept in `<Downloads>/orOS Tether` under a name
+   not taken yet (`--camera-dir`); the photo on the camera's card is never
+   deleted. **Windows: not yet** (the list says `windows`): libgphoto2 has no
+   supported Windows build, and WIA's camera capture is a later wave. Live
+   view comes later too.
+
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
 Text messages are JSON. A command carries `op` and an optional `id`; the
@@ -519,6 +546,9 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `scanners` | `full`? | `scanners`: [{id, name, vendor, model, sources (`flatbed` \| `adf` \| `adf-duplex`), modes (`color` \| `gray` \| `lineart`), dpi}], `missing`: [{code, error}] for a backend that is not there (`nosane`) |
 | `scanStart` | `scanner`, `source`?, `mode`?, `dpi`? (50..1200; default flatbed, color, 300) | then `ORS1` strips, `scanProgress` {page, pct}, `scanPage` {page, width, height, channels} per page, and `scanDone` {pages, cancelled} or `scanError` {pages, code, error}; `code`: busy, nopaper, jammed, cover, denied, gone, unsupported, nosane, other |
 | `scanCancel` | | `scanning` |
+| `cameras` | | `cameras`: [{id, model, port}], `missing`: [{code, error}] (`nogphoto2`, `windows`, or why gphoto2 could not look) |
+| `cameraSettings` | `camera` | `settings`: [{key (`iso` \| `aperture` \| `shutter`), name, value, choices, readonly}]; `ok` false with `code` (claimed, busy, gone, unsupported, other) |
+| `cameraShoot` | `camera`, `set`? {iso, aperture, shutter: a value from the choices} | `shot`; then `ORC1` frames (u32 shot, u32 offset, u32 total, at most 1 MB) and `cameraShot` {shot, name, size, kept, folder} or `cameraError` {shot, code, error} |
 | `renderers` | `full`? | `renderers`: [{id, name, vendor, model, volume (it has a volume control)}] (0.10.0) |
 | `castStart` | `renderer`, `url` (http or https), `title`?, `kind`? (`audio` \| `video`), `mime`? | the device plays it; on failure `code` (notfound, unreachable, refused, badurl, other) and `error` |
 | `castControl` | `renderer`, `action` (`play` \| `pause` \| `stop` \| `volume`), `volume`? (0..100) | |
@@ -638,6 +668,13 @@ test also scans through the real libsane with SANE's own `test` backend only
 (`SANE_CONFIG_DIR` with `dll.conf` = `test`): the list, a grey and a colour
 page from the glass, and the feeder until it is empty. WIA has no stand-in:
 it is built on Windows CI and needs a real scanner to test.
+`tests/camera.test.js` (Linux) loads a stand-in `libgphoto2.so.6`
+(`tests/fake_gphoto2.c`, through `LD_LIBRARY_PATH`), so the real dlopen
+path runs: two cameras (a disk port is left out), the three settings, a
+3 MB photo in frames with the settings asked (a value the camera does not
+offer is not set), the base name only, the copy kept and a second one beside
+it, a camera another program holds (`claimed`), bad requests, and no
+libgphoto2 at all.
 The test also runs a fake TV (Node: a UDP port answering `M-SEARCH`, given
 with `--test-renderer`, and an HTTP server with a UPnP description and SOAP
 control): it is found with its name unescaped; a device whose control URL is

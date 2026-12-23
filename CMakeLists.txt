@@ -85,6 +85,7 @@ add_library(bridge_core STATIC
   src/watch.cpp
   src/tools.cpp
   src/nearby.cpp
+  src/camera.cpp
   src/nearby_net.cpp
 )
 # the SDK's hosting library leaves these to the host

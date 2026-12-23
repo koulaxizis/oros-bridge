@@ -224,6 +224,17 @@ on in orOS (Transfer › Nearby). Then this computer shows up in LocalSend as
 goes to `Downloads/orOS Nearby`, where orOS can take it into Files.
 Windows may ask once whether the bridge may use the private network.
 
+### Take photos with a camera on a cable (0.19.0)
+
+orOS Photo Lab (`File` › `Take from camera…`) lists the cameras on a USB
+cable, shows their ISO, aperture and shutter speed, takes a photo and opens
+it; a copy stays in `Downloads/orOS Tether`, and the photo on the camera's
+card is never deleted. On **Linux** the bridge uses gphoto2: install
+`libgphoto2-6` (Debian, Ubuntu, Mint; `libgphoto2` on Fedora); the .deb and
+.rpm recommend it and orOS USB has it. If the file manager has opened the
+camera, close it there (or unmount it) first. **Windows is not supported
+yet.**
+
 ## Safety
 
 - It listens on `127.0.0.1` only, so other computers cannot reach it. The

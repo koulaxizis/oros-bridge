@@ -1181,5 +1181,7 @@ nlohmann::json Sends::cancel(int send) {
   return {{"ok", true}, {"cancelled", true}};
 }
 
+std::string downloadsDir() { return downloads(); }
+
 }  // namespace nearby
 }  // namespace ob

@@ -9,6 +9,7 @@
 #include <thread>
 #include "tools.h"
 #include "nearby.h"
+#include "camera.h"
 #include "audio.h"
 #include "cast.h"
 #include "cd.h"
@@ -52,6 +53,7 @@ static const char* kUsage =
     "  --nearby                    turn on files nearby (LocalSend on the home network; kept)\n"
     "  --nearby-port N             LocalSend port, UDP and TCP (default 53317; tests)\n"
     "  --nearby-dir DIR            keep received files in DIR (default <Downloads>/orOS Nearby)\n"
+    "  --camera-dir DIR            keep camera photos in DIR (default <Downloads>/orOS Tether)\n"
     "  --nearby-peer HOST:PORT     also announce to this address by unicast (tests, networks without multicast)\n"
     "  --audio-module PATH         also offer the sound system in this library\n"
     "  --code-file PATH            keep the open pairing code in PATH (removed when none is open)\n"
@@ -158,6 +160,7 @@ int main(int argc, char** argv) {
     else if (a == "--nearby") nearbyOn = true;
     else if (a == "--nearby-port") nearby::setPort(uint16_t(std::stoi(next())));
     else if (a == "--nearby-dir") nearby::setFolder(next());
+    else if (a == "--camera-dir") camera::setFolder(next());
     else if (a == "--nearby-peer") nearby::addTestPeer(next());
     else if (a == "--watch") watchDirs.push_back(next());
     else if (a == "--test-print") watch::setTestPrintDir(next());

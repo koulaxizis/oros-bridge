@@ -129,5 +129,9 @@ std::string sha256Hex(const uint8_t* p, size_t n);
 bool spkiOf(const std::vector<uint8_t>& der, std::vector<uint8_t>& spki);
 }  // namespace net
 
+// <Downloads> of this user (Windows known folder, XDG on Linux); the
+// camera keeps its photos in <Downloads>/orOS Tether (camera.cpp).
+std::string downloadsDir();
+
 }  // namespace nearby
 }  // namespace ob
