@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <thread>
 #include "base64.h"
+#include "camera.h"
 #include "cast.h"
 #include "cd.h"
 #include "media.h"
@@ -20,13 +21,16 @@ namespace ob {
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
                           {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
-                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}};
+                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}, {"nearby", true}, {"camera", true}};
   conn_.sendText(hello.dump());
   jobs_ = std::make_unique<tools::Jobs>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
+  sends_ = std::make_unique<nearby::Sends>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
 }
 
 Session::~Session() {
   if (watchListener_) watch::unlisten(watchListener_);   // before anything goes: no event is sent after this
+  if (nearbyListener_) nearby::unlisten(nearbyListener_);
+  sends_.reset();   // tells the devices that what was going stops
   jobs_.reset();   // stops running jobs and deletes their folders
   {
     std::lock_guard<std::mutex> g(toolMu_);
@@ -36,6 +40,10 @@ Session::~Session() {
   {
     std::lock_guard<std::mutex> g(scanMu_);
     if (scanThread_.joinable()) scanThread_.join();
+  }
+  {
+    std::lock_guard<std::mutex> g(camMu_);
+    if (camThread_.joinable()) camThread_.join();   // a photo being taken is finished first
   }
   meterQuit_ = true;
   if (meterThread_.joinable()) meterThread_.join();
@@ -87,6 +95,8 @@ void Session::paired() {
     watchListener_ = watch::listen([this](const WatchedFile& f) {
       conn_.sendText(nlohmann::json{{"event", "fileNew"}, {"file", f}}.dump());
     });
+  if (!nearbyListener_)
+    nearbyListener_ = nearby::listen([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
 }
 
 nlohmann::json Session::command(const nlohmann::json& m) {
@@ -160,10 +170,12 @@ nlohmann::json Session::command(const nlohmann::json& m) {
   if (op.rfind("audio", 0) == 0 || op == "takeRead") return audioCommand(op, m);
   if (op.rfind("live", 0) == 0 || op.rfind("midi", 0) == 0) return liveCommand(op, m);
   if (op == "scanners" || op == "scanStart" || op == "scanCancel") return scanCommand(op, m);
+  if (op == "cameras" || op == "cameraSettings" || op == "cameraShoot") return cameraCommand(op, m);
   if (op == "renderers" || op.rfind("cast", 0) == 0 || op == "bluetoothSettings") return castCommand(op, m);
   if (op.rfind("watch", 0) == 0 || op == "fileRead" || op == "print") return watchCommand(op, m);
   if (op.rfind("media", 0) == 0 || op.rfind("cd", 0) == 0) return mediaCommand(op, m);
   if (op.rfind("tool", 0) == 0 || op.rfind("job", 0) == 0) return toolCommand(op, m);
+  if (op.rfind("nearby", 0) == 0) return nearbyCommand(op, m);
 
   // ----- open plugins -----
   if (op == "open") {
@@ -515,6 +527,7 @@ void Session::onBinary(const std::vector<uint8_t>& d) {
   if (!authed_) { error(0, 0, "not paired"); return; }
   if (d.size() >= 16 && std::memcmp(d.data(), "ORP1", 4) == 0) { playBlock(d); return; }
   if (d.size() >= 16 && std::memcmp(d.data(), "ORU1", 4) == 0) { jobs_->put(d); return; }
+  if (d.size() >= 16 && std::memcmp(d.data(), "ORN1", 4) == 0) { sends_->put(d); return; }
   if (d.size() < 20 || std::memcmp(d.data(), "ORB1", 4) != 0) { error(0, 0, "bad block"); return; }
   uint32_t h = u32(4), seq = u32(8), frames = u32(12), nch = u16(16), nev = u16(18);
   auto it = open_.find(int(h));
@@ -658,6 +671,80 @@ nlohmann::json Session::scanCommand(const std::string& op, const nlohmann::json&
     conn_.sendText(ev.dump());
   });
   return {{"ok", true}};
+}
+
+// Cameras (0.19.0, TETHER-1): list them, read their settings, take a photo.
+// A photo comes as "ORC1" frames, then a cameraShot event (or cameraError):
+//   "ORC1" | u32 shot | u32 offset | u32 total | at most 1 MB of the file
+// A copy stays in <Downloads>/orOS Tether. One camera call at a time.
+nlohmann::json Session::cameraCommand(const std::string& op, const nlohmann::json& m) {
+  if (op == "cameras") {
+    std::vector<camera::Info> list;
+    camera::Error err;
+    auto out = nlohmann::json::array();
+    std::lock_guard<std::mutex> g(camMu_);
+    if (shooting_) return fail("busy");
+    if (!camera::list(list, err)) return {{"ok", true}, {"cameras", out}, {"missing", {{{"code", err.code}, {"error", err.text}}}}};
+    for (auto& c : list) out.push_back(camera::toJson(c));
+    return {{"ok", true}, {"cameras", out}, {"missing", nlohmann::json::array()}};
+  }
+  if (!m.contains("camera") || !m["camera"].is_string()) return fail("bad camera");
+  std::string id = m["camera"];
+  if (id.empty() || id.size() > 300) return fail("bad camera");
+  if (op == "cameraSettings") {
+    std::lock_guard<std::mutex> g(camMu_);
+    if (shooting_) return fail("busy");
+    std::vector<camera::Setting> list;
+    camera::Error err;
+    if (!camera::settings(id, list, err)) return {{"ok", false}, {"error", err.text}, {"code", err.code}};
+    auto out = nlohmann::json::array();
+    for (auto& s : list) out.push_back(camera::toJson(s));
+    return {{"ok", true}, {"settings", out}};
+  }
+  // cameraShoot { camera, set: { iso | aperture | shutter: value } }
+  std::vector<std::pair<std::string, std::string>> set;
+  if (m.contains("set")) {
+    if (!m["set"].is_object()) return fail("bad set");
+    for (auto& kv : m["set"].items()) {
+      if (kv.key() != "iso" && kv.key() != "aperture" && kv.key() != "shutter") return fail("bad set");
+      if (!kv.value().is_string() || kv.value().get<std::string>().size() > 64) return fail("bad set");
+      set.emplace_back(kv.key(), kv.value().get<std::string>());
+    }
+  }
+  std::lock_guard<std::mutex> g(camMu_);
+  if (shooting_) return fail("busy");
+  if (camThread_.joinable()) camThread_.join();
+  shooting_ = true;
+  uint32_t shot = ++shots_;
+  camThread_ = std::thread([this, id, set, shot] {
+    std::vector<uint8_t> bytes;
+    std::string name;
+    camera::Error err;
+    nlohmann::json ev;
+    if (camera::shoot(id, set, bytes, name, err)) {
+      std::string kept = camera::keep(bytes, name);
+      const size_t chunk = 1u << 20, total = bytes.size();
+      for (size_t off = 0; off < total; off += chunk) {
+        size_t k = std::min(chunk, total - off);
+        std::vector<uint8_t> out(16 + k);
+        std::memcpy(out.data(), "ORC1", 4);
+        for (int i = 0; i < 4; i++) {
+          out[4 + i] = uint8_t(shot >> (8 * i));
+          out[8 + i] = uint8_t(uint32_t(off) >> (8 * i));
+          out[12 + i] = uint8_t(uint32_t(total) >> (8 * i));
+        }
+        std::memcpy(out.data() + 16, bytes.data() + off, k);
+        conn_.sendBinary(out);
+      }
+      ev = {{"event", "cameraShot"}, {"shot", shot}, {"name", name}, {"size", total},
+            {"kept", !kept.empty()}, {"folder", kept.empty() ? "" : std::filesystem::u8path(kept).parent_path().filename().u8string()}};
+    } else {
+      ev = {{"event", "cameraError"}, {"shot", shot}, {"code", err.code}, {"error", err.text}};
+    }
+    shooting_ = false;
+    conn_.sendText(ev.dump());
+  });
+  return {{"ok", true}, {"shot", shot}};
 }
 
 // TVs and speakers on the network (0.10.0): list them, send a stream, play,
@@ -886,6 +973,53 @@ nlohmann::json Session::toolCommand(const std::string& op, const nlohmann::json&
     conn_.sendBinary(b);
     return {{"ok", true}, {"size", size}, {"offset", o32}, {"length", n32}};
   }
+  return fail("unknown op");
+}
+
+// Files nearby (0.19.0, DESIGN decision 26): LocalSend v2 on the home
+// network. A page turns it on or off, lists the devices heard, answers
+// each transfer that comes in, reads the files that came, and sends files.
+nlohmann::json Session::nearbyCommand(const std::string& op, const nlohmann::json& m) {
+  auto devs = [](bool full) {
+    auto list = nlohmann::json::array();
+    for (auto& d : nearby::devices(full)) list.push_back(nearby::toJson(d));
+    return list;
+  };
+  auto got = [] {
+    auto list = nlohmann::json::array();
+    for (auto& r : nearby::recent()) list.push_back(nearby::toJson(r));
+    return list;
+  };
+  if (op == "nearby")
+    return {{"ok", true}, {"state", nearby::state()}, {"alias", nearby::alias()}, {"folder", nearby::folder()},
+            {"devices", devs(false)}, {"received", got()}};
+  if (op == "nearbySet") {
+    if (!m.contains("on") || !m["on"].is_boolean()) return fail("bad on");
+    std::string err;
+    if (!nearby::setOn(m["on"].get<bool>(), err)) return {{"ok", false}, {"code", nearby::state() == "busy" ? "busy" : "other"}, {"error", err}};
+    return {{"ok", true}, {"state", nearby::state()}};
+  }
+  if (op == "nearbyDevices") return {{"ok", true}, {"state", nearby::state()}, {"devices", devs(m.value("full", false))}};
+  if (op == "nearbyAnswer") {
+    if (!m.contains("ask") || !m["ask"].is_string() || !m.contains("accept") || !m["accept"].is_boolean()) return fail("bad answer");
+    bool ok = nearby::answer(m["ask"], m["accept"]);
+    return ok ? nlohmann::json{{"ok", true}} : nlohmann::json{{"ok", false}, {"code", "gone"}, {"error", "that transfer is over"}};
+  }
+  if (op == "nearbyRead") {
+    if (!m.contains("key") || !m["key"].is_string()) return fail("bad key");
+    std::string key = m["key"];
+    if (key.size() != 16 || key.find_first_not_of("0123456789abcdef") != std::string::npos) return fail("bad key");
+    double off = m.value("offset", 0.0), len = m.value("length", double(nearby::kMaxChunk));
+    if (!(off >= 0 && off <= 4294967295.0) || !(len >= 1 && len <= nearby::kMaxChunk)) return fail("bad range");
+    std::vector<uint8_t> data;
+    uint64_t size = 0;
+    std::string err;
+    if (!nearby::read(key, uint64_t(off), uint32_t(len), data, size, err)) return {{"ok", false}, {"code", err}, {"error", "the file cannot be read: " + err}};
+    conn_.sendBinary(orf1(uint64_t(off), data));
+    return {{"ok", true}, {"size", size}, {"offset", uint32_t(off)}, {"length", uint32_t(data.size())}};
+  }
+  if (op == "nearbySend") return sends_->start(m);
+  if (op == "nearbyCancel") return sends_->cancel(m.value("send", 0));
   return fail("unknown op");
 }
 }

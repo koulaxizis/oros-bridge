@@ -8,6 +8,8 @@
 #include <iostream>
 #include <thread>
 #include "tools.h"
+#include "nearby.h"
+#include "camera.h"
 #include "audio.h"
 #include "cast.h"
 #include "cd.h"
@@ -48,6 +50,11 @@ static const char* kUsage =
     "  --test-cd FILE              a test CD drive whose disc is FILE, raw PCM (tests)\n"
     "  --test-print DIR            printing copies the file into DIR (tests)\n"
     "  --test-pick FILE            the folder chooser answers the folder FILE names (tests)\n"
+    "  --nearby                    turn on files nearby (LocalSend on the home network; kept)\n"
+    "  --nearby-port N             LocalSend port, UDP and TCP (default 53317; tests)\n"
+    "  --nearby-dir DIR            keep received files in DIR (default <Downloads>/orOS Nearby)\n"
+    "  --camera-dir DIR            keep camera photos in DIR (default <Downloads>/orOS Tether)\n"
+    "  --nearby-peer HOST:PORT     also announce to this address by unicast (tests, networks without multicast)\n"
     "  --audio-module PATH         also offer the sound system in this library\n"
     "  --code-file PATH            keep the open pairing code in PATH (removed when none is open)\n"
     "  --bundled                   started by orOS (Portable, the installers): no window, no console,\n"
@@ -125,7 +132,7 @@ int main(int argc, char** argv) {
   opt.origins = {"https://useoros.online", "https://www.useoros.online"};
   std::string dir = Config::defaultDir();
   bool scanOnly = false, scannersOnly = false, forget = false, console = false, tray = false, help = false;
-  bool bundled = false, checkUpdate = false, doUpdate = false;
+  bool bundled = false, checkUpdate = false, doUpdate = false, nearbyOn = false;
   long afterUpdate = 0;
   std::string codeFile;
   std::vector<std::string> watchDirs;
@@ -150,6 +157,11 @@ int main(int argc, char** argv) {
     else if (a == "--test-tools") tools::setTestDir(next());
     else if (a == "--test-media-server") media::addTestTarget(next());
     else if (a == "--test-cd") cd::setTestDisc(next());
+    else if (a == "--nearby") nearbyOn = true;
+    else if (a == "--nearby-port") nearby::setPort(uint16_t(std::stoi(next())));
+    else if (a == "--nearby-dir") nearby::setFolder(next());
+    else if (a == "--camera-dir") camera::setFolder(next());
+    else if (a == "--nearby-peer") nearby::addTestPeer(next());
     else if (a == "--watch") watchDirs.push_back(next());
     else if (a == "--test-print") watch::setTestPrintDir(next());
     else if (a == "--test-pick") watch::setPickTest(next());
@@ -227,6 +239,11 @@ int main(int argc, char** argv) {
             << "Settings: " << cfg.dir() << "\n"
             << "Keep this window open while you use orOS Studio.\n" << std::flush;
   watch::start(cfg);   // 0.11.0: watched folders
+  nearby::init(cfg);   // 0.19.0: files nearby, when it was on
+  if (nearbyOn) {
+    std::string nerr;
+    if (!nearby::setOn(true, nerr)) std::cerr << "--nearby: " << nerr << "\n";
+  }
   for (auto& d : watchDirs) {
     std::string werr;
     std::error_code ec;

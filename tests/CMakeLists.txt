@@ -18,6 +18,13 @@ if(NOT WIN32)
   target_link_libraries(oros_test_audio_module PRIVATE Threads::Threads)
 endif()
 
+# a stand-in libgphoto2.so.6 for the camera test (Linux; the bridge dlopens it)
+if(NOT WIN32)
+  add_library(oros_fake_gphoto2 SHARED fake_gphoto2.c)
+  set_target_properties(oros_fake_gphoto2 PROPERTIES OUTPUT_NAME "gphoto2" SOVERSION 6 VERSION 6
+    C_VISIBILITY_PRESET hidden LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/fakegphoto)
+endif()
+
 find_program(NODE node)
 if(NODE)
   add_test(NAME protocol
@@ -30,6 +37,15 @@ if(NODE)
   add_test(NAME tools   # local tools (SC-4): fake shell tools, skipped on Windows
     COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/tools.test.js)
   set_tests_properties(tools PROPERTIES ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>")
+  if(NOT WIN32)
+    add_test(NAME camera   # cameras (TETHER-1) through the stand-in libgphoto2
+      COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/camera.test.js)
+    set_tests_properties(camera PROPERTIES ENVIRONMENT
+      "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>;OROS_FAKE_GPHOTO2=${CMAKE_BINARY_DIR}/fakegphoto")
+  endif()
+  add_test(NAME nearby   # files nearby (LocalSend v2) against a fake device
+    COMMAND ${NODE} --test --test-timeout=120000 ${CMAKE_CURRENT_SOURCE_DIR}/nearby.test.js)
+  set_tests_properties(nearby PROPERTIES TIMEOUT 600 ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>")
   if(TARGET oros_test_asio)   # asio/ (Windows): the loopback ASIO driver, registered by the test
     set_property(TEST protocol APPEND PROPERTY ENVIRONMENT "OROS_TEST_ASIO_DRIVER=$<TARGET_FILE:oros_test_asio>")
   endif()

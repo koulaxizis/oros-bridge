@@ -1,7 +1,7 @@
 # orOS Bridge: hosts the person's own VST3 and CLAP plugins for orOS Studio,
 # on this computer only (127.0.0.1). See DESIGN.md.
 cmake_minimum_required(VERSION 3.28)
-project(oros_bridge VERSION 0.18.0 LANGUAGES C CXX)
+project(oros_bridge VERSION 0.19.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,6 +84,9 @@ add_library(bridge_core STATIC
   src/update.cpp
   src/watch.cpp
   src/tools.cpp
+  src/nearby.cpp
+  src/camera.cpp
+  src/nearby_net.cpp
 )
 # the SDK's hosting library leaves these to the host
 set(VST3_SRC ${vst3sdk_SOURCE_DIR})
@@ -101,7 +104,7 @@ target_include_directories(bridge_core PUBLIC src)
 target_link_libraries(bridge_core PUBLIC clap nlohmann_json::nlohmann_json sdk_hosting oros_miniaudio)
 target_compile_definitions(bridge_core PUBLIC OROS_BRIDGE_VERSION="${PROJECT_VERSION}")
 if(WIN32)
-  target_link_libraries(bridge_core PUBLIC ws2_32 bcrypt shell32 ole32 oleaut32 user32 winmm wiaguid winhttp)
+  target_link_libraries(bridge_core PUBLIC ws2_32 bcrypt shell32 ole32 oleaut32 user32 winmm wiaguid winhttp crypt32 iphlpapi)
   target_compile_definitions(bridge_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 else()
   find_package(Threads REQUIRED)

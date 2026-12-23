@@ -47,6 +47,9 @@ public:
   // watched folders (0.11.0): [{path, upto}], upto = the last look in ms
   nlohmann::json watchList();
   void setWatchList(const nlohmann::json& list);
+  // files nearby (0.19.0): {on, fp}
+  nlohmann::json nearby();
+  void setNearby(const nlohmann::json& v);
   const PluginInfo* find(const std::string& id, PluginInfo& out);
 
   static std::string defaultDir();
