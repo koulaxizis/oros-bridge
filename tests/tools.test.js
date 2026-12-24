@@ -25,6 +25,7 @@ const FAKES = {
   convert: `if [ "$1" = -version ]; then echo "Version: ImageMagick 6.9.13-12"; exit 0; fi; for a in "$@"; do last="$a"; done; printf 'IMG' > "$last"`,
   ffmpeg: `if [ "$1" = -version ]; then echo "ffmpeg version 7.1"; exit 0; fi; echo "  Duration: 00:00:10.00, start: 0"; echo "frame=1 time=00:00:05.00 bitrate"; for a in "$@"; do last="$a"; done; printf 'MP4' > "$last"`,
   pandoc: `if [ "$1" = --version ]; then echo "pandoc 3.6"; exit 0; fi; sleep 30`,
+  tesseract: `if [ "$1" = --version ]; then echo "tesseract 5.5.0"; exit 0; fi; printf 'TEXT' > "$2.txt"`,
 };
 
 test.before(async () => {
@@ -95,7 +96,7 @@ test("tools: what is here, with versions, and what each does", { skip: SKIP }, a
   assert.equal(by.qpdf.version, "11.9.0");
   assert.equal(by.imagemagick.version, "6.9.13-12");
   assert.equal(by.blender.found, false);
-  assert.equal(by.tesseract.found, false);
+  assert.equal(by.tesseract.version, "5.5.0");
   assert.deepEqual(by.ghostscript.actions, ["pdf-compress"]);
   assert.equal(by.ghostscript.install, "system");   // Linux: its own packages
   assert.equal(by.blender.install, "bridge");       // Flathub
@@ -164,6 +165,23 @@ test("only the listed jobs, files and options; a value stays one argument", { sk
   // a block out of order, or for an unknown job, is refused
   put(c, 999, 0, 0, png);
   assert.equal((await event(c, "jobError", 999)).code, "upload");
+  await c.cmd({ op: "jobClose", job: s.job });
+  c.close();
+});
+
+test("OCR reads Greek and English only (no German since 12-22)", { skip: SKIP }, async () => {
+  const c = await paired();
+  for (const lang of ["deu", "ell+eng+deu", "fra", "-l"]) {
+    const r = await c.cmd({ op: "jobStart", action: "ocr", inputs: [{ name: "a.png", size: 1 }], options: { lang } });
+    assert.equal(r.ok, false, lang);
+  }
+  const img = Buffer.from("PNG");
+  const s = await c.cmd({ op: "jobStart", action: "ocr", inputs: [{ name: "a.png", size: img.length }], options: { lang: "ell+eng" } });
+  assert.equal(s.ok, true, JSON.stringify(s));
+  put(c, s.job, 0, 0, img);
+  assert.deepEqual((await event(c, "jobDone", s.job)).outputs.map((o) => o.name), ["out.txt"]);
+  const args = lines(), at = args.lastIndexOf("== tesseract");
+  assert.deepEqual(args.slice(at + 3, at + 5), ["-l", "ell+eng"]);
   await c.cmd({ op: "jobClose", job: s.job });
   c.close();
 });
