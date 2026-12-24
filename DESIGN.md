@@ -404,7 +404,9 @@ native code, so a separate program hosts them and Studio talks to it.
    Blender, Real-ESRGAN) and the only jobs (`pdf-compress`, `pdf-check`,
    `pdf-web`, `image-convert`, `image-cmyk`, `meta-read`, `meta-write`,
    `ocr`, `media-convert`, `doc-convert`, `blender-render`,
-   `upscale-gpu`). A page names a job and picks options from fixed lists
+   `upscale-gpu`). `ocr` reads Greek and English only (`ell+eng`,
+   `eng+ell`, `ell`, `eng`; 0.18.1, Chris 2026-12-22: no German in orOS).
+   A page names a job and picks options from fixed lists
    or ranges; it never names a program, a path or an argument, and every
    value goes to the tool as one argument (no shell). Inputs are saved
    under the bridge's own names (`in0.pdf`) in a folder of their own

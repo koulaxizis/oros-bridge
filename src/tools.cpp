@@ -513,7 +513,7 @@ bool buildCommand(const std::string& action, const nlohmann::json& o, const std:
       a.push_back(files[0]);
     } else if (action == "ocr") {
       std::string lang = opt(o, "lang", "ell+eng"), fmt = opt(o, "format", "txt");
-      if (!oneOf(lang, {"ell+eng", "eng+ell", "ell", "eng", "deu", "ell+eng+deu"})) throw std::runtime_error("bad language");
+      if (!oneOf(lang, {"ell+eng", "eng+ell", "ell", "eng"})) throw std::runtime_error("bad language");
       if (!oneOf(fmt, {"txt", "pdf", "hocr"})) throw std::runtime_error("bad format");
       expect.push_back("out." + fmt);
       a = {files[0], (fs::u8path(outDir) / "out").u8string(), "-l", lang};
