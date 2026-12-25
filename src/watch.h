@@ -19,7 +19,8 @@ namespace ob {
 struct WatchedFile {
   std::string key;      // 16 hex: SHA-256 of folder, name, size and time
   std::string folder;   // the watched folder (as added)
-  std::string name;     // the file's name in it (no folders below)
+  std::string name;     // the file's name (never a path)
+  std::string sub;      // SUB-1 (0.19.0): the folder below the watched one it is in, "/" between names; "" = directly in it
   std::string kind;     // "pdf", "image" or "other"
   uint64_t size = 0;
   int64_t mtime = 0;    // ms since 1970
@@ -48,8 +49,9 @@ bool add(const std::string& path, std::string& err);
 bool remove(const std::string& path);
 std::vector<WatchedFile> recent();
 bool find(const std::string& key, WatchedFile& out);
+constexpr int kMaxDepth = 8;                          // SUB-1: folders below a watched one, at most this deep
 // Reads part of a reported file, after checking it is still the same file
-// (size and time) and still a plain file directly in its folder.
+// (size and time) and still a plain file in its folder (no link on the way).
 // err: "notfound", "changed", "toolarge", "unreadable"
 bool read(const std::string& key, uint64_t offset, uint32_t length, std::vector<uint8_t>& out, uint64_t& size, std::string& err);
 // Prints a reported file with the system (Windows: the file type's print

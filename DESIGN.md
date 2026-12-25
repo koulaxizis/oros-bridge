@@ -278,8 +278,12 @@ native code, so a separate program hosts them and Studio talks to it.
    page may take a folder off (`watchRemove`), which only removes access. At
    most 16 folders, kept in config.json (`watch`: [{path, upto}]). One thread
    looks at every folder every 2 s (`OROS_BRIDGE_WATCH_MS` in the tests):
-   plain files directly in the folder (no folders below, no links, at most
-   20000), without hidden files, `~$` lock files, `Thumbs.db`/`desktop.ini`
+   plain files in the folder and, since 0.19.0 (SUB-1, Chris 2026-12-25), in
+   the folders below it, at most 8 deep (never through a link, a junction or
+   another reparse point, never into a hidden folder; at most 20000 files in
+   all; a file's report carries `sub`, the folder below with "/" between
+   names, "" directly in it, and its key is made from that path, so a file
+   directly in the folder keeps its key), without hidden files, `~$` lock files, `Thumbs.db`/`desktop.ini`
    and names ending `.tmp`, `.part`, `.crdownload`, `.download` and the like.
    Polling and not ReadDirectoryChangesW/inotify: one code path, network and
    USB folders work, and a file must keep its size and time over two looks
