@@ -27,7 +27,7 @@ namespace ob {
 namespace fs = std::filesystem;
 
 void to_json(nlohmann::json& j, const WatchedFile& f) {
-  j = {{"key", f.key}, {"folder", f.folder}, {"name", f.name}, {"kind", f.kind},
+  j = {{"key", f.key}, {"folder", f.folder}, {"name", f.name}, {"sub", f.sub}, {"kind", f.kind},
        {"size", f.size}, {"mtime", f.mtime}, {"seen", f.seen}};
 }
 
@@ -123,19 +123,41 @@ std::string keyOf(const std::string& folder, const std::string& name, uint64_t s
   return sha256Hex(s).substr(0, 16);
 }
 
+// A folder that may be walked into: a real folder, not a link, a junction
+// or another reparse point (so a walk never leaves the watched folder).
+bool plainDir(const fs::path& p) {
+#ifdef _WIN32
+  DWORD a = GetFileAttributesW(p.wstring().c_str());
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
+  struct stat st;
+  return lstat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
+// name = the path below the watched folder, "/" between names ("a.pdf",
+// "2027/a.pdf"): the key of a file directly in the folder is as before 0.19.0.
 struct Seen { std::string name; uint64_t size; int64_t mtime; };
-// The folder's plain files right now (no folders below, at most 20000).
+// The folder's plain files right now, and those of the folders below it
+// (SUB-1, 0.19.0: at most kMaxDepth deep, never through a link, a hidden or
+// ignored folder; at most 20000 files in all).
 bool listFolder(const std::string& folder, std::vector<Seen>& out) {
   std::error_code ec;
   fs::path dir = fs::u8path(folder);
   if (!fs::is_directory(dir, ec)) return false;
-  fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+  fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
   if (ec) return false;
   for (; it != end && out.size() < 20000; it.increment(ec)) {
     if (ec) break;
     std::string name = it->path().filename().u8string();
+    if (plainDir(it->path())) {
+      if (ignored(name) || it.depth() + 1 >= kMaxDepth) it.disable_recursion_pending();
+      continue;
+    }
+    if (it->is_directory(ec)) { it.disable_recursion_pending(); continue; }   // a link or junction to a folder
     if (ignored(name)) continue;
-    Seen s{name, 0, 0};
+    Seen s{it->path().lexically_relative(dir).generic_u8string(), 0, 0};
+    if (s.name.empty() || s.name.rfind("..", 0) == 0) continue;
     if (!statFile(it->path(), s.size, s.mtime)) continue;
     out.push_back(std::move(s));
   }
@@ -145,8 +167,10 @@ bool listFolder(const std::string& folder, std::vector<Seen>& out) {
 void report(Folder& f, const std::string& name, const Entry& e, std::vector<WatchedFile>& news) {
   WatchedFile w;
   w.folder = f.path;
-  w.name = name;
-  w.kind = kindOf(name);
+  size_t cut = name.rfind('/');
+  w.name = cut == std::string::npos ? name : name.substr(cut + 1);
+  w.sub = cut == std::string::npos ? std::string() : name.substr(0, cut);
+  w.kind = kindOf(w.name);
   w.size = e.size;
   w.mtime = e.mtime;
   w.seen = nowMs();
@@ -363,11 +387,26 @@ bool find(const std::string& key, WatchedFile& out) {
   return false;
 }
 
-// still the reported file, directly in a folder that is still watched
+// still the reported file, in a folder that is still watched or one below
+// it, with no link or junction on the way (SUB-1)
 static bool current(const std::string& key, WatchedFile& w, fs::path& p, std::string& err) {
   if (!find(key, w)) { err = "notfound"; return false; }
-  if (w.name.find('/') != std::string::npos || w.name.find('\\') != std::string::npos || w.name == "..") { err = "notfound"; return false; }
-  p = fs::u8path(w.folder) / fs::u8path(w.name);
+  if (w.name.find('/') != std::string::npos || w.name.find('\\') != std::string::npos || w.name == ".." || w.name == ".") { err = "notfound"; return false; }
+  p = fs::u8path(w.folder);
+  if (!w.sub.empty()) {
+    if (w.sub.find('\\') != std::string::npos) { err = "notfound"; return false; }
+    size_t at = 0;
+    while (at <= w.sub.size()) {
+      size_t nx = w.sub.find('/', at);
+      std::string part = w.sub.substr(at, nx == std::string::npos ? std::string::npos : nx - at);
+      if (part.empty() || part == "." || part == ".." || part.find(':') != std::string::npos) { err = "notfound"; return false; }
+      p /= fs::u8path(part);
+      if (!plainDir(p)) { err = "notfound"; return false; }
+      if (nx == std::string::npos) break;
+      at = nx + 1;
+    }
+  }
+  p /= fs::u8path(w.name);
   uint64_t size;
   int64_t mtime;
   if (!statFile(p, size, mtime)) { err = "notfound"; return false; }

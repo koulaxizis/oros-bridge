@@ -242,8 +242,8 @@ print"), in a folder of its own that it deletes afterwards.
   written, burned or ejected.
 - Watched folders: only you add a folder, here on this computer. A paired
   page hears about new files in those folders and can read or print only a
-  file the bridge told it about, while it is still the same file directly in
-  a watched folder; links and the folders below are not followed, and
+  file the bridge told it about, while it is still the same file in a
+  watched folder or a folder below it (0.19.0); links are not followed, and
   nothing else on the disk is reachable.
 - Local tools: a page picks one of the bridge's own jobs and its options
   from fixed lists; it never names a program, a path or an argument. Files
