@@ -159,6 +159,17 @@ Windows and CUPS (`lp`) on Linux. On Linux without the bridge's window (orOS
 Portable, orOS USB) the chooser is zenity, kdialog or yad, if one is
 installed.
 
+### File rules (0.19.0)
+
+orOS Automations can sort files for you: a new file in a watched folder can
+be moved or copied into a watched folder or a folder inside one (Downloads by
+kind, receipts into Documents/Invoices/2026-12, screenshots by month, a copy
+of each new render into Music). The bridge never deletes or replaces a file:
+a name that is taken becomes "name (2).ext". Every move and copy is logged,
+and a move can be undone from orOS while the file is still where it was put.
+At most 30 moves and copies a minute. It can also check a downloaded file
+against the `.sha256` next to it.
+
 ### Music from your home network and from CDs (0.12.0)
 
 orOS Music can play the music on a media server in your home (a NAS,

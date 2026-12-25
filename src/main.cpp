@@ -21,6 +21,7 @@
 #include "server.h"
 #include "update.h"
 #include "watch.h"
+#include "files.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -227,6 +228,7 @@ int main(int argc, char** argv) {
             << "Settings: " << cfg.dir() << "\n"
             << "Keep this window open while you use orOS Studio.\n" << std::flush;
   watch::start(cfg);   // 0.11.0: watched folders
+  files::start(cfg);   // 0.19.0: file rules' log
   for (auto& d : watchDirs) {
     std::string werr;
     std::error_code ec;

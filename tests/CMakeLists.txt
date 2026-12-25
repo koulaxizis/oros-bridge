@@ -27,6 +27,9 @@ if(NODE)
   add_test(NAME update
     COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/update.test.js)
   set_tests_properties(update PROPERTIES ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>")
+  add_test(NAME files   # file rules (0.19.0): move, copy, undo, the cap
+    COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/files.test.js)
+  set_tests_properties(files PROPERTIES ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>")
   add_test(NAME tools   # local tools (SC-4): fake shell tools, skipped on Windows
     COMMAND ${NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/tools.test.js)
   set_tests_properties(tools PROPERTIES ENVIRONMENT "OROS_BRIDGE=$<TARGET_FILE:oros-bridge>")

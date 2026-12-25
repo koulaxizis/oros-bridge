@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -71,5 +72,14 @@ void pickAsync(const std::string& lang, std::function<void(int, std::string)> do
 // The window's own chooser (GTK, on the main loop), used instead of zenity/kdialog.
 void setPicker(std::function<void(const std::string&, std::function<void(int, std::string)>)> p);
 void setPickTest(const std::string& file);   // --test-pick: the chooser answers what FILE names, empty = cancelled (tests)
+
+// For file rules (files.cpp, 0.19.0):
+// is this exactly one of the watched folders (as listed)?
+bool isWatched(const std::string& folder);
+// a plain file (not a link, folder or device): its size and time (ms)
+bool statPlain(const std::filesystem::path& p, uint64_t& size, int64_t& mtime);
+// a file the bridge itself put directly in a watched folder: never
+// reported as new (no rule runs on its own result, no loops)
+void expect(const std::string& folder, const std::string& name, uint64_t size, int64_t mtime);
 }
 }
