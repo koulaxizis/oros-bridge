@@ -98,6 +98,7 @@ test("files: a reported file moves into a folder below, a taken name becomes (2)
   assert.equal(r2.ok, true, JSON.stringify(r2));
   assert.equal(r2.move.to.sub, "Pictures/2026");
   assert.equal(Math.floor(fs.statSync(at(down, "Pictures", "2026", "photo.jpg")).mtimeMs), Math.floor(before));
+  assert.equal(await fileNew(c, 800), null, "a file moved into a folder below a watched one is not news there (SUB-1)");
   // the key is spent: the file is no longer where it was
   assert.equal((await c.cmd({ op: "fileMove", key: g.key, to: { folder: docs } })).code, "notfound");
   c.close();
@@ -125,6 +126,24 @@ test("files: a copy leaves the original, is whole, keeps the time, and is not ne
   c.close();
 });
 
+test("files: a file reported in a folder below (SUB-1) moves by its key", async () => {
+  const c = await paired();
+  await sleep(300);
+  fs.mkdirSync(at(docs, "Scans", "2027"), { recursive: true });
+  await sleep(300);
+  const f = await drop(c, at(docs, "Scans", "2027"), "deep.pdf", "%PDF-deep");
+  assert.equal(f.sub, "Scans/2027");
+  const r = await c.cmd({ op: "fileMove", key: f.key, to: { folder: docs, sub: "Invoices" } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.move.from, { folder: docs, sub: "Scans/2027", name: "deep.pdf" });
+  assert.equal(fs.readFileSync(at(docs, "Invoices", "deep.pdf"), "utf8"), "%PDF-deep");
+  const u = await c.cmd({ op: "fileUndo", move: r.move.id });
+  assert.equal(u.ok, true);
+  assert.equal(has(at(docs, "Scans", "2027", "deep.pdf")), true);
+  assert.equal(await fileNew(c, 800), null);
+  c.close();
+});
+
 test("files: undo puts a moved file back, once, and it is not news again", async () => {
   const c = await paired();
   await sleep(300);
@@ -138,7 +157,7 @@ test("files: undo puts a moved file back, once, and it is not news again", async
   assert.equal(u.name, "notes.txt");
   assert.equal(fs.readFileSync(at(down, "notes.txt"), "utf8"), "hello");
   assert.equal(has(at(down, "Documents", "notes.txt")), false);
-  assert.equal(await fileNew(c, 800), null, "back home is not a new file");
+  assert.equal(await fileNew(c, 800), null, "neither in Documents nor back home is it a new file");
   assert.equal((await c.cmd({ op: "fileUndo", move: r.move.id })).code, "done");
   // undo of a file changed where it was put: refused, nothing moves
   const g = await drop(c, down, "draft.txt", "one");

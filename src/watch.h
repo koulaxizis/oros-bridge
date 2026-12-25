@@ -80,8 +80,8 @@ void setPickTest(const std::string& file);   // --test-pick: the chooser answers
 bool isWatched(const std::string& folder);
 // a plain file (not a link, folder or device): its size and time (ms)
 bool statPlain(const std::filesystem::path& p, uint64_t& size, int64_t& mtime);
-// a file the bridge itself put directly in a watched folder: never
-// reported as new (no rule runs on its own result, no loops)
+// a file the bridge itself put in a watched folder (name = its path below
+// it, "a/b/x.pdf"): never reported as new (no rule runs on its own result, no loops)
 void expect(const std::string& folder, const std::string& name, uint64_t size, int64_t mtime);
 }
 }

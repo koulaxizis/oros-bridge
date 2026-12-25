@@ -246,6 +246,7 @@ bool source(const nlohmann::json& m, Src& s, fs::path& p, std::string& err) {
     WatchedFile w;
     if (!watch::find(m["key"], w)) { err = "notfound"; return false; }
     s.folder = w.folder; s.name = w.name; s.size = w.size; s.mtime = w.mtime;
+    if (!cleanSub(w.sub, s.sub)) { err = "notfound"; return false; }   // SUB-1: a file in a folder below
   } else {
     if (!m.contains("folder") || !m["folder"].is_string() || !m.contains("name") || !m["name"].is_string()) { err = "notfound"; return false; }
     s.folder = m["folder"];
@@ -330,7 +331,7 @@ nlohmann::json doMove(const nlohmann::json& m) {
   if (!resolveDir(toFolder, sub, true, dir, err)) return fail(err, "the destination folder cannot be made");
   std::string got = put(p, s, dir, copy, err);
   if (got.empty()) return fail(err, "the file was not " + std::string(copy ? "copied" : "moved") + ": " + err);
-  if (sub.empty()) watch::expect(toFolder, got, s.size, s.mtime);   // never news: no rule runs on its own result
+  watch::expect(toFolder, sub.empty() ? got : sub + "/" + got, s.size, s.mtime);   // never news: no rule runs on its own result
   nlohmann::json e = {{"id", newId()}, {"at", nowMs()}, {"op", copy ? "copy" : "move"}, {"from", place(s.folder, s.sub, s.name)},
                       {"to", place(toFolder, sub, got)}, {"size", s.size}, {"mtime", s.mtime}};
   if (m.contains("rule") && m["rule"].is_string() && m["rule"].get<std::string>().size() <= 80) e["rule"] = m["rule"];
@@ -393,7 +394,7 @@ nlohmann::json doUndo(const nlohmann::json& m) {
     if (!ok) return fail("failed", "the file could not go back");
     got = n;
   }
-  if (sub.empty()) watch::expect(back, got, s.size, s.mtime);   // back home: not news again
+  watch::expect(back, sub.empty() ? got : sub + "/" + got, s.size, s.mtime);   // back home: not news again
   {
     std::lock_guard<std::mutex> g(mu);
     for (auto& x : log)

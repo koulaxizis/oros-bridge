@@ -454,8 +454,8 @@ native code, so a separate program hosts them and Studio talks to it.
    moves are at most 16 GB. **At most 30 moves and copies a minute** across
    every page (`limit` with `wait` in ms past it; `OROS_BRIDGE_FILES_PER_MIN`
    in the tests), so a synced folder's deletion brake (orOS Drive's 50) is
-   met only on purpose. A file the bridge puts directly in a watched folder
-   is never reported as new (`watch::expect`), so no rule runs on its own
+   met only on purpose. A file the bridge puts in a watched folder (or, with
+   SUB-1, a folder below one) is never reported as new (`watch::expect`), so no rule runs on its own
    result and two rules can never move a file back and forth. **The log**
    (`<config dir>/moves.json`, last 300, written whole and renamed) keeps
    every move and copy (from, to, size, time, the rule's id); `fileUndo`
