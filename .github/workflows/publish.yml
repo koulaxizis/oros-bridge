@@ -17,6 +17,11 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # NO-SILENT-RELEASE (Chris 2026-12-25: «η τελική απόφαση είναι μόνο με
+    # δικό μου approve στο GitHub»): the merged PR alone publishes nothing;
+    # the draft goes out after Chris's Approve in the environment
+    # "release" (required reviewer koulaxizis).
+    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Publish the draft
