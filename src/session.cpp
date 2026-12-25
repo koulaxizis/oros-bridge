@@ -9,6 +9,7 @@
 #include "cd.h"
 #include "media.h"
 #include "editor.h"
+#include "files.h"
 #include "mainloop.h"
 #include "scan.h"
 #include "scanner.h"
@@ -20,7 +21,7 @@ namespace ob {
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
                           {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
-                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}};
+                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}, {"files", true}};
   conn_.sendText(hello.dump());
   jobs_ = std::make_unique<tools::Jobs>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
 }
@@ -162,6 +163,8 @@ nlohmann::json Session::command(const nlohmann::json& m) {
   if (op == "scanners" || op == "scanStart" || op == "scanCancel") return scanCommand(op, m);
   if (op == "renderers" || op.rfind("cast", 0) == 0 || op == "bluetoothSettings") return castCommand(op, m);
   if (op.rfind("watch", 0) == 0 || op == "fileRead" || op == "print") return watchCommand(op, m);
+  // file rules (0.19.0): move or copy between watched folders, never delete or replace
+  if (op == "fileMove" || op == "fileMoves" || op == "fileUndo" || op == "fileList" || op == "fileCheck") return files::command(op, m);
   if (op.rfind("media", 0) == 0 || op.rfind("cd", 0) == 0) return mediaCommand(op, m);
   if (op.rfind("tool", 0) == 0 || op.rfind("job", 0) == 0) return toolCommand(op, m);
 

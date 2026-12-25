@@ -430,6 +430,46 @@ native code, so a separate program hosts them and Studio talks to it.
    `system` (the system's packages or orOS USB's Software Center). Never
    sudo, never apt, never a download of its own.
 
+26. **File rules (0.19.0, FILES-1).** Chris 2026-12-25 (two cards in the
+   orOS thread «Αυτοματισμοί πριν το ταξίδι»): file rules are made in orOS
+   Automations and carried out by the bridge, and moves and copies run
+   without a tap, as an AUTO-2 exception with limits (`src/files.cpp`). A
+   page can move or copy a file **only from a watched folder into a watched
+   folder or a folder below one** (`to`: {folder, sub}); the watched folders
+   still come only from the person (decision 19), so a page cannot reach
+   anything else. The file is a key the watcher reported, or a folder, sub,
+   name, size and time that `fileList` gave, and it must still have that
+   size and time and be a plain file. `sub` is at most 4 names; none may be
+   empty, hidden, `.`, `..` or hold a character Windows refuses; every
+   folder on the way must be a real folder, not a link or junction (a link
+   out is refused), and missing ones are made. **Nothing is deleted or
+   replaced**: a taken name becomes "name (2).ext"; the move is
+   `renameat2(RENAME_NOREPLACE)` on Linux (a hard link and then the old name
+   where the file system does not take it; a plain rename after a check on
+   FAT/exFAT), `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows;
+   a copy is written as a hidden `.<name>.oros.part`, its time set to the
+   original's, then renamed the same way. A move to another disk is a whole
+   copy first, and the original goes only when it still has the size and
+   time it was checked with (otherwise both stay, `kept`). Copies and such
+   moves are at most 16 GB. **At most 30 moves and copies a minute** across
+   every page (`limit` with `wait` in ms past it; `OROS_BRIDGE_FILES_PER_MIN`
+   in the tests), so a synced folder's deletion brake (orOS Drive's 50) is
+   met only on purpose. A file the bridge puts in a watched folder (or, with
+   SUB-1, a folder below one) is never reported as new (`watch::expect`), so no rule runs on its own
+   result and two rules can never move a file back and forth. **The log**
+   (`<config dir>/moves.json`, last 300, written whole and renamed) keeps
+   every move and copy (from, to, size, time, the rule's id); `fileUndo`
+   puts a moved file back under its old name, or the next free one, only
+   while it is still where it was put with the same size and time and its
+   old folder is still watched; a copy is never undone (that would delete,
+   and the original never moved). `fileList` lists the plain files of a
+   watched folder (and one level down, `skip` leaving some folders out)
+   changed before a moment, for "older than N days" rules. `fileCheck`
+   reads a reported `<file>.sha256` (sha256sum's line or the bare hex) and
+   hashes the file beside it (`ok`, `bad`, `nofile`, `nohash`), reading
+   only. Rules run while orOS is open (in the tray on a computer, always on
+   orOS USB); running them with orOS closed waits for its own wave.
+
 ## Protocol (WebSocket, `ws://127.0.0.1:47621/`)
 
 Text messages are JSON. A command carries `op` and an optional `id`; the
@@ -478,6 +518,11 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `watchRemove` | `folder` | `removed`, `folders` |
 | `fileRead` | `key`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length`; `code` notfound, changed, toolarge, unreadable |
 | `print` | `key` | `printed`; `code` notfound, changed, noapp, failed |
+| `fileMove` | `key` or `folder`, `sub`?, `name`, `size`, `mtime`; `to`: {`folder` (a watched folder), `sub`?}; `copy`?; `rule`? | `move`: {id, at, op (`move` \| `copy`), from, to: {folder, sub, name}, size, mtime, rule?, kept?}; `code` notfound, changed, badfolder, same, limit (+ `wait`), toolarge, failed (0.19.0) |
+| `fileMoves` | | `moves`: the log, oldest first (each as `move` above, `undone` ms and `back` name once undone), `perMinute` |
+| `fileUndo` | `move` (its id) | `name` it has back home; `code` notfound, done, copy, changed, badfolder, failed |
+| `fileList` | `folder`, `sub`?, `before`? (ms), `depth`? (0 \| 1), `skip`? [names] | `files`: [{sub, name, size, mtime, kind}] (at most 500) |
+| `fileCheck` | `key` (a reported `.sha256`) | `result` (`ok` \| `bad` \| `nofile` \| `nohash`), `name`; `code` notfound, changed, notsum, toolarge, unreadable |
 | `mediaServers` | `full`? | `servers`: [{id, name, vendor, model}] (0.12.0) |
 | `mediaBrowse` | `server`, `object`? ("0" = top), `start`?, `count`? (1..500) | `total`, `folders`: [{id, name, count?}], `songs`: [{key, title, artist?, album?, track?, duration?, mime, size?, art? (a key)}]; `code` notfound, unreachable, other |
 | `mediaRead` | `key`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length`; `code` notfound, norange, unreachable, other |
@@ -490,7 +535,7 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `jobRead` | `job`, `output`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length` |
 | `jobCancel` / `jobClose` | `job` | close also deletes the job's folder |
 
-Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), tools (0.18.0)} on connect, `scanning`,
+Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), tools (0.18.0), files (0.19.0)} on connect, `scanning`,
 `fileNew` {file} (a new file in a watched folder, as in `watched`),
 `editorClosed`, `renderError` {h, seq, error}, `levels` {peaks (one per
 input channel), running, pos, live? {h, on, peak, slow, failed}}, `audioError` {offset, error} for a bad
@@ -603,6 +648,19 @@ blocks, a cover too, a server that ignores `Range` gives its start and then
 disc (`--test-cd`): its table of contents, a track from inside a sector, the
 end of a track, and drive names that are not drives are refused. Real
 drives (Windows and Linux ioctls) are tested by hand.
+`tests/files.test.js` (0.19.0) starts a bridge watching a Downloads and a
+Documents folder: a reported file moves into a folder below (made when
+missing) and a taken name becomes "(2)" with the other file untouched; a
+copy is whole, keeps the time, leaves the original and is not reported in
+the watched folder it lands in; undo puts a move back once, not as news,
+refuses a file changed after the move and takes the next free name; copies
+are not undone; other folders, `..`, hidden names, a link out of the
+folder and a changed file are refused and nothing lands outside; old
+files are listed one level down without the archive's own folder and move
+by name, size and time; `.sha256` checks give ok, bad, nofile and nohash;
+the cap answers `limit` with the time to wait and leaves the file; the
+log survives a restart. Moves to another disk and Windows junctions are
+tested by hand.
 `tests/update.test.js` runs a copy of the bridge against a local stand-in
 for GitHub: older, equal, newer and prerelease tags; an update that replaces
 the copy (Windows: the exe and the ASIO module, the old ones kept as `.old`;

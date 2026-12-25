@@ -230,6 +230,24 @@ void look() {
   }
 }
 
+}  // namespace
+
+bool statPlain(const fs::path& p, uint64_t& size, int64_t& mtime) { return statFile(p, size, mtime); }
+
+bool isWatched(const std::string& folder) {
+  std::lock_guard<std::mutex> g(mu);
+  for (auto& f : list)
+    if (f.path == folder) return true;
+  return false;
+}
+
+void expect(const std::string& folder, const std::string& name, uint64_t size, int64_t mtime) {
+  std::lock_guard<std::mutex> g(mu);
+  for (auto& f : list)
+    if (f.path == folder) f.files[name] = Entry{size, mtime, State::known};
+}
+
+namespace {
 int intervalMs() {
   const char* e = std::getenv("OROS_BRIDGE_WATCH_MS");   // tests look faster
   int v = e ? std::atoi(e) : 0;

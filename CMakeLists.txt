@@ -83,6 +83,7 @@ add_library(bridge_core STATIC
   src/midi.cpp
   src/update.cpp
   src/watch.cpp
+  src/files.cpp
   src/tools.cpp
 )
 # the SDK's hosting library leaves these to the host
