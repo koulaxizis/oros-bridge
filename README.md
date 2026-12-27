@@ -159,7 +159,7 @@ Windows and CUPS (`lp`) on Linux. On Linux without the bridge's window (orOS
 Portable, orOS USB) the chooser is zenity, kdialog or yad, if one is
 installed.
 
-### File rules (0.19.0)
+### File rules (0.19.1)
 
 orOS Automations can sort files for you: a new file in a watched folder can
 be moved or copied into a watched folder or a folder inside one (Downloads by
