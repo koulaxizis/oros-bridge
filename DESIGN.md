@@ -430,7 +430,11 @@ native code, so a separate program hosts them and Studio talks to it.
    `system` (the system's packages or orOS USB's Software Center). Never
    sudo, never apt, never a download of its own.
 
-26. **File rules (0.19.0, FILES-1).** Chris 2026-12-25 (two cards in the
+26. **File rules (0.19.1, FILES-1).** (The published 0.19.0 was built from
+   the SUB-1 merge alone: `release.yml` skips a tag that already exists, a
+   draft included, so a second PR on the same version never reaches the
+   release. Each merged change that should ship takes its own version.)
+   Chris 2026-12-25 (two cards in the
    orOS thread «Αυτοματισμοί πριν το ταξίδι»): file rules are made in orOS
    Automations and carried out by the bridge, and moves and copies run
    without a tap, as an AUTO-2 exception with limits (`src/files.cpp`). A
@@ -518,7 +522,7 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `watchRemove` | `folder` | `removed`, `folders` |
 | `fileRead` | `key`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length`; `code` notfound, changed, toolarge, unreadable |
 | `print` | `key` | `printed`; `code` notfound, changed, noapp, failed |
-| `fileMove` | `key` or `folder`, `sub`?, `name`, `size`, `mtime`; `to`: {`folder` (a watched folder), `sub`?}; `copy`?; `rule`? | `move`: {id, at, op (`move` \| `copy`), from, to: {folder, sub, name}, size, mtime, rule?, kept?}; `code` notfound, changed, badfolder, same, limit (+ `wait`), toolarge, failed (0.19.0) |
+| `fileMove` | `key` or `folder`, `sub`?, `name`, `size`, `mtime`; `to`: {`folder` (a watched folder), `sub`?}; `copy`?; `rule`? | `move`: {id, at, op (`move` \| `copy`), from, to: {folder, sub, name}, size, mtime, rule?, kept?}; `code` notfound, changed, badfolder, same, limit (+ `wait`), toolarge, failed (0.19.1) |
 | `fileMoves` | | `moves`: the log, oldest first (each as `move` above, `undone` ms and `back` name once undone), `perMinute` |
 | `fileUndo` | `move` (its id) | `name` it has back home; `code` notfound, done, copy, changed, badfolder, failed |
 | `fileList` | `folder`, `sub`?, `before`? (ms), `depth`? (0 \| 1), `skip`? [names] | `files`: [{sub, name, size, mtime, kind}] (at most 500) |
@@ -535,7 +539,7 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `jobRead` | `job`, `output`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length` |
 | `jobCancel` / `jobClose` | `job` | close also deletes the job's folder |
 
-Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), tools (0.18.0), files (0.19.0)} on connect, `scanning`,
+Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), tools (0.18.0), files (0.19.1)} on connect, `scanning`,
 `fileNew` {file} (a new file in a watched folder, as in `watched`),
 `editorClosed`, `renderError` {h, seq, error}, `levels` {peaks (one per
 input channel), running, pos, live? {h, on, peak, slow, failed}}, `audioError` {offset, error} for a bad
@@ -648,7 +652,7 @@ blocks, a cover too, a server that ignores `Range` gives its start and then
 disc (`--test-cd`): its table of contents, a track from inside a sector, the
 end of a track, and drive names that are not drives are refused. Real
 drives (Windows and Linux ioctls) are tested by hand.
-`tests/files.test.js` (0.19.0) starts a bridge watching a Downloads and a
+`tests/files.test.js` (0.19.1) starts a bridge watching a Downloads and a
 Documents folder: a reported file moves into a folder below (made when
 missing) and a taken name becomes "(2)" with the other file untouched; a
 copy is whole, keeps the time, leaves the original and is not reported in
