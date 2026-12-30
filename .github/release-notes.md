@@ -1,3 +1,7 @@
+**New in 0.20.0:** Files nearby: send and receive files with phones and computers on the same home network through LocalSend v2, without the internet or an account (orOS Transfer → Nearby). Off until you turn it on; every incoming transfer waits for your yes. Linux: photos from a camera on a USB cable (with libgphoto2).
+
+**Νέο στο 0.20.0:** Αρχεία κοντά: στείλε και δέξου αρχεία από κινητά και υπολογιστές στο ίδιο οικιακό δίκτυο μέσω LocalSend v2, χωρίς internet και χωρίς λογαριασμό (orOS Μεταφορά → Κοντά). Είναι κλειστό μέχρι να το ανοίξεις· κάθε εισερχόμενη μεταφορά περιμένει το «ναι» σου. Linux: φωτογραφίες από κάμερα με καλώδιο USB (με libgphoto2).
+
 **Windows x64:** download `oros-bridge-windows-x64.exe`, run it and keep its window open while you use orOS Studio (Studio → a track's settings → Plugin on this computer). The exe is not signed yet: Windows SmartScreen may ask once (More info → Run anyway).
 
 **ASIO®:** `oros-bridge-asio.dll` goes next to the exe (the zip has both); it is GPLv3, source in `asio/`.

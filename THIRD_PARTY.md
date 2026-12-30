@@ -17,6 +17,14 @@ SANE exception that lets any program use it) at run time, only if it is
 installed; no SANE code or header is in the bridge or its downloads. The few
 SANE types it needs are written from the public SANE standard.
 
+## Cameras: a system library, not bundled
+
+On Linux the bridge loads the system's gphoto2 library (`libgphoto2.so.6`,
+LGPL-2.1-or-later) at run time, only if it is installed; no gphoto2 code or
+header is in the bridge or its downloads. The few declarations it needs are
+written from gphoto2's public C interface. `tests/fake_gphoto2.c` is our own
+stand-in for the tests (MIT).
+
 ## The ASIO® module (`oros-bridge-asio.dll`, Windows, GPLv3)
 
 <img src="asio/logo/asio-compatible-bw.svg" alt="ASIO Compatible" height="72">

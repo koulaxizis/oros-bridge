@@ -3,7 +3,8 @@
 # from the repo root after the build. GTK 3 and the AppIndicator are only
 # recommended: without them the bridge still runs, as a terminal program.
 # SANE (libsane1, sane-airscan and ipp-usb for driverless network and USB scanners) is
-# recommended too: without it the bridge offers no scanners.
+# recommended too: without it the bridge offers no scanners. libgphoto2-6 likewise for
+# cameras on a cable (Photo Lab › Take from camera).
 name: oros-bridge
 arch: amd64
 platform: linux
@@ -37,7 +38,7 @@ contents:
 overrides:
   deb:
     depends: [libc6, libstdc++6]
-    recommends: [libgtk-3-0, libayatana-appindicator3-1, libx11-6, libsane1, sane-airscan, ipp-usb]
+    recommends: [libgtk-3-0, libayatana-appindicator3-1, libx11-6, libsane1, sane-airscan, ipp-usb, libgphoto2-6t64 | libgphoto2-6]
   rpm:
     depends: [glibc, libstdc++]
-    recommends: [gtk3, libayatana-appindicator-gtk3, libX11, sane-backends-libs, sane-airscan, ipp-usb]
+    recommends: [gtk3, libayatana-appindicator-gtk3, libX11, sane-backends-libs, sane-airscan, ipp-usb, libgphoto2]
