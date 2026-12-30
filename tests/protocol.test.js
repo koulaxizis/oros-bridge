@@ -1074,9 +1074,10 @@ test("watch: hello says so, nothing before pairing, the folder from --watch is l
 test("watch: a new file is reported once it is written, read back exactly, printed", async () => {
   const c = await paired();
   await sleep(300);
-  // temporary, hidden and lock files and files in folders below never count
+  // temporary, hidden and lock files never count, nor files in hidden folders below
   for (const n of [".hidden.pdf", "photo.jpg.crdownload", "~$report.docx", "x.tmp", "Thumbs.db"]) fs.writeFileSync(path.join(watchA, n), "x");
-  fs.writeFileSync(path.join(watchA, "sub", "deep.pdf"), "x");
+  fs.mkdirSync(path.join(watchA, ".git"), { recursive: true });
+  fs.writeFileSync(path.join(watchA, ".git", "hidden.pdf"), "x");
   if (!IS_WIN) {   // a link to a file elsewhere is not followed
     const outside = path.join(path.dirname(watchA), "outside.pdf");
     fs.writeFileSync(outside, "%PDF-secret");
@@ -1100,6 +1101,22 @@ test("watch: a new file is reported once it is written, read back exactly, print
   fs.writeFileSync(path.join(watchA, "IMG_0001.JPG"), Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]));
   const p = await fileNew(c);
   assert.deepEqual([p.name, p.kind, p.size], ["IMG_0001.JPG", "image", 6]);
+  // SUB-1 (0.19.0): a file in a folder below is reported with that folder, read and printed
+  if (!IS_WIN) {   // a link to a folder elsewhere is not followed
+    const away = path.join(path.dirname(watchA), "away");
+    fs.mkdirSync(away, { recursive: true });
+    fs.writeFileSync(path.join(away, "far.pdf"), "%PDF-far");
+    fs.symlinkSync(away, path.join(watchA, "away-link"));
+  }
+  fs.mkdirSync(path.join(watchA, "sub", "2027"), { recursive: true });
+  fs.writeFileSync(path.join(watchA, "sub", "2027", "deep.pdf"), "%PDF-deep");
+  const d = await fileNew(c);
+  assert.deepEqual([d.name, d.sub, d.folder, d.kind], ["deep.pdf", "sub/2027", watchA, "pdf"]);
+  assert.equal(p.sub, "", "a file directly in the folder has no sub");
+  assert.deepEqual(await readFile(c, d.key), Buffer.from("%PDF-deep"));
+  assert.equal((await c.cmd({ op: "print", key: d.key })).ok, true);
+  assert.deepEqual(fs.readFileSync(path.join(printDir, "deep.pdf")), Buffer.from("%PDF-deep"));
+  assert.equal(await fileNew(c, 600), null, "nothing from a hidden folder or through a link");
   // read back in chunks of 5 bytes
   assert.deepEqual(await readFile(c, f.key), body);
   assert.deepEqual(await readFile(c, p.key, 1 << 20), Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]));

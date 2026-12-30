@@ -1,4 +1,4 @@
-// The HTTP client of files nearby (0.19.0, DESIGN decision 26): plain HTTP
+// The HTTP client of files nearby (0.20.0, DESIGN decision 27): plain HTTP
 // over a socket, and HTTPS to LocalSend devices, whose certificates are their
 // own (self-signed): the check is that the certificate's SHA-256 is the
 // fingerprint the device announced. Windows: WinHTTP. Linux and macOS:

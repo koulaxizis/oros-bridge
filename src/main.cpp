@@ -23,6 +23,7 @@
 #include "server.h"
 #include "update.h"
 #include "watch.h"
+#include "files.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -239,7 +240,8 @@ int main(int argc, char** argv) {
             << "Settings: " << cfg.dir() << "\n"
             << "Keep this window open while you use orOS Studio.\n" << std::flush;
   watch::start(cfg);   // 0.11.0: watched folders
-  nearby::init(cfg);   // 0.19.0: files nearby, when it was on
+  files::start(cfg);   // 0.19.0: file rules' log
+  nearby::init(cfg);   // 0.20.0: files nearby, when it was on
   if (nearbyOn) {
     std::string nerr;
     if (!nearby::setOn(true, nerr)) std::cerr << "--nearby: " << nerr << "\n";

@@ -1,5 +1,5 @@
 #pragma once
-// Files to and from devices nearby (0.19.0, DESIGN decision 26, orOS ΑΥΤ-7):
+// Files to and from devices nearby (0.20.0, DESIGN decision 27, orOS ΑΥΤ-7):
 // the open LocalSend v2 protocol, so orOS sends and receives files with any
 // phone or computer on the same network that runs LocalSend (or orOS),
 // without the internet and without an account.

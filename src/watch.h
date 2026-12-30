@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -19,7 +20,8 @@ namespace ob {
 struct WatchedFile {
   std::string key;      // 16 hex: SHA-256 of folder, name, size and time
   std::string folder;   // the watched folder (as added)
-  std::string name;     // the file's name in it (no folders below)
+  std::string name;     // the file's name (never a path)
+  std::string sub;      // SUB-1 (0.19.0): the folder below the watched one it is in, "/" between names; "" = directly in it
   std::string kind;     // "pdf", "image" or "other"
   uint64_t size = 0;
   int64_t mtime = 0;    // ms since 1970
@@ -48,8 +50,9 @@ bool add(const std::string& path, std::string& err);
 bool remove(const std::string& path);
 std::vector<WatchedFile> recent();
 bool find(const std::string& key, WatchedFile& out);
+constexpr int kMaxDepth = 8;                          // SUB-1: folders below a watched one, at most this deep
 // Reads part of a reported file, after checking it is still the same file
-// (size and time) and still a plain file directly in its folder.
+// (size and time) and still a plain file in its folder (no link on the way).
 // err: "notfound", "changed", "toolarge", "unreadable"
 bool read(const std::string& key, uint64_t offset, uint32_t length, std::vector<uint8_t>& out, uint64_t& size, std::string& err);
 // Prints a reported file with the system (Windows: the file type's print
@@ -71,5 +74,14 @@ void pickAsync(const std::string& lang, std::function<void(int, std::string)> do
 // The window's own chooser (GTK, on the main loop), used instead of zenity/kdialog.
 void setPicker(std::function<void(const std::string&, std::function<void(int, std::string)>)> p);
 void setPickTest(const std::string& file);   // --test-pick: the chooser answers what FILE names, empty = cancelled (tests)
+
+// For file rules (files.cpp, 0.19.0):
+// is this exactly one of the watched folders (as listed)?
+bool isWatched(const std::string& folder);
+// a plain file (not a link, folder or device): its size and time (ms)
+bool statPlain(const std::filesystem::path& p, uint64_t& size, int64_t& mtime);
+// a file the bridge itself put in a watched folder (name = its path below
+// it, "a/b/x.pdf"): never reported as new (no rule runs on its own result, no loops)
+void expect(const std::string& folder, const std::string& name, uint64_t size, int64_t mtime);
 }
 }

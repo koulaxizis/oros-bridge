@@ -12,7 +12,7 @@ native code, so a separate program hosts them and Studio talks to it.
    worklet, a Worker and a WebSocket: fine at rest, rare dropouts when the
    page is busy. A live mode (latency reported as plugin delay) can come
    later on the same protocol.
-2. **127.0.0.1 only**, port 47621 (files nearby, decision 26, is the one exception, off by default). A request must name `127.0.0.1:port` or
+2. **127.0.0.1 only**, port 47621 (files nearby, decision 27, is the one exception, off by default). A request must name `127.0.0.1:port` or
    `localhost:port` as its Host (no DNS rebinding) and come from a listed
    Origin (`https://useoros.online`, `https://www.useoros.online`, plus
    `--allow-origin` for development). `/status` answers allowed pages with
@@ -278,8 +278,12 @@ native code, so a separate program hosts them and Studio talks to it.
    page may take a folder off (`watchRemove`), which only removes access. At
    most 16 folders, kept in config.json (`watch`: [{path, upto}]). One thread
    looks at every folder every 2 s (`OROS_BRIDGE_WATCH_MS` in the tests):
-   plain files directly in the folder (no folders below, no links, at most
-   20000), without hidden files, `~$` lock files, `Thumbs.db`/`desktop.ini`
+   plain files in the folder and, since 0.19.0 (SUB-1, Chris 2026-12-25), in
+   the folders below it, at most 8 deep (never through a link, a junction or
+   another reparse point, never into a hidden folder; at most 20000 files in
+   all; a file's report carries `sub`, the folder below with "/" between
+   names, "" directly in it, and its key is made from that path, so a file
+   directly in the folder keeps its key), without hidden files, `~$` lock files, `Thumbs.db`/`desktop.ini`
    and names ending `.tmp`, `.part`, `.crdownload`, `.download` and the like.
    Polling and not ReadDirectoryChangesW/inotify: one code path, network and
    USB folders work, and a file must keep its size and time over two looks
@@ -404,7 +408,9 @@ native code, so a separate program hosts them and Studio talks to it.
    Blender, Real-ESRGAN) and the only jobs (`pdf-compress`, `pdf-check`,
    `pdf-web`, `image-convert`, `image-cmyk`, `meta-read`, `meta-write`,
    `ocr`, `media-convert`, `doc-convert`, `blender-render`,
-   `upscale-gpu`). A page names a job and picks options from fixed lists
+   `upscale-gpu`). `ocr` reads Greek and English only (`ell+eng`,
+   `eng+ell`, `ell`, `eng`; 0.18.1, Chris 2026-12-22: no German in orOS).
+   A page names a job and picks options from fixed lists
    or ranges; it never names a program, a path or an argument, and every
    value goes to the tool as one argument (no shell). Inputs are saved
    under the bridge's own names (`in0.pdf`) in a folder of their own
@@ -424,7 +430,50 @@ native code, so a separate program hosts them and Studio talks to it.
    `system` (the system's packages or orOS USB's Software Center). Never
    sudo, never apt, never a download of its own.
 
-26. **Files nearby: LocalSend v2 (0.19.0, orOS ΑΥΤ-7).** Chris 2026-12-21
+26. **File rules (0.19.1, FILES-1).** (The published 0.19.0 was built from
+   the SUB-1 merge alone: `release.yml` skips a tag that already exists, a
+   draft included, so a second PR on the same version never reaches the
+   release. Each merged change that should ship takes its own version.)
+   Chris 2026-12-25 (two cards in the
+   orOS thread «Αυτοματισμοί πριν το ταξίδι»): file rules are made in orOS
+   Automations and carried out by the bridge, and moves and copies run
+   without a tap, as an AUTO-2 exception with limits (`src/files.cpp`). A
+   page can move or copy a file **only from a watched folder into a watched
+   folder or a folder below one** (`to`: {folder, sub}); the watched folders
+   still come only from the person (decision 19), so a page cannot reach
+   anything else. The file is a key the watcher reported, or a folder, sub,
+   name, size and time that `fileList` gave, and it must still have that
+   size and time and be a plain file. `sub` is at most 4 names; none may be
+   empty, hidden, `.`, `..` or hold a character Windows refuses; every
+   folder on the way must be a real folder, not a link or junction (a link
+   out is refused), and missing ones are made. **Nothing is deleted or
+   replaced**: a taken name becomes "name (2).ext"; the move is
+   `renameat2(RENAME_NOREPLACE)` on Linux (a hard link and then the old name
+   where the file system does not take it; a plain rename after a check on
+   FAT/exFAT), `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows;
+   a copy is written as a hidden `.<name>.oros.part`, its time set to the
+   original's, then renamed the same way. A move to another disk is a whole
+   copy first, and the original goes only when it still has the size and
+   time it was checked with (otherwise both stay, `kept`). Copies and such
+   moves are at most 16 GB. **At most 30 moves and copies a minute** across
+   every page (`limit` with `wait` in ms past it; `OROS_BRIDGE_FILES_PER_MIN`
+   in the tests), so a synced folder's deletion brake (orOS Drive's 50) is
+   met only on purpose. A file the bridge puts in a watched folder (or, with
+   SUB-1, a folder below one) is never reported as new (`watch::expect`), so no rule runs on its own
+   result and two rules can never move a file back and forth. **The log**
+   (`<config dir>/moves.json`, last 300, written whole and renamed) keeps
+   every move and copy (from, to, size, time, the rule's id); `fileUndo`
+   puts a moved file back under its old name, or the next free one, only
+   while it is still where it was put with the same size and time and its
+   old folder is still watched; a copy is never undone (that would delete,
+   and the original never moved). `fileList` lists the plain files of a
+   watched folder (and one level down, `skip` leaving some folders out)
+   changed before a moment, for "older than N days" rules. `fileCheck`
+   reads a reported `<file>.sha256` (sha256sum's line or the bare hex) and
+   hashes the file beside it (`ok`, `bad`, `nofile`, `nohash`), reading
+   only. Rules run while orOS is open (in the tray on a computer, always on
+   orOS USB); running them with orOS closed waits for its own wave.
+27. **Files nearby: LocalSend v2 (0.20.0, orOS ΑΥΤ-7).** Chris 2026-12-21
    (card ΑΥΤ-7): files between devices on one network without the internet
    or an account. orOS speaks the open
    [LocalSend v2 protocol](https://github.com/localsend/protocol) (our own
@@ -481,7 +530,7 @@ native code, so a separate program hosts them and Studio talks to it.
    download API (`prepare-download`) and LocalSend's PIN for receiving are
    not offered; the bridge's window does not show asks yet (orOS does).
 
-27. **Cameras on a USB cable (0.19.0, orOS TETHER-1).** Chris 2026-12-21
+28. **Cameras on a USB cable (0.20.0, orOS TETHER-1).** Chris 2026-12-21
    (ΠΡΦ-5 card, tethering through the bridge with gphoto2): orOS Photo Lab
    takes a photo with a camera on a cable and opens it. Linux and orOS USB:
    libgphoto2 (LGPL-2.1, `libgphoto2.so.6`, the 2.5 series) is loaded at run
@@ -559,6 +608,11 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `watchRemove` | `folder` | `removed`, `folders` |
 | `fileRead` | `key`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length`; `code` notfound, changed, toolarge, unreadable |
 | `print` | `key` | `printed`; `code` notfound, changed, noapp, failed |
+| `fileMove` | `key` or `folder`, `sub`?, `name`, `size`, `mtime`; `to`: {`folder` (a watched folder), `sub`?}; `copy`?; `rule`? | `move`: {id, at, op (`move` \| `copy`), from, to: {folder, sub, name}, size, mtime, rule?, kept?}; `code` notfound, changed, badfolder, same, limit (+ `wait`), toolarge, failed (0.19.1) |
+| `fileMoves` | | `moves`: the log, oldest first (each as `move` above, `undone` ms and `back` name once undone), `perMinute` |
+| `fileUndo` | `move` (its id) | `name` it has back home; `code` notfound, done, copy, changed, badfolder, failed |
+| `fileList` | `folder`, `sub`?, `before`? (ms), `depth`? (0 \| 1), `skip`? [names] | `files`: [{sub, name, size, mtime, kind}] (at most 500) |
+| `fileCheck` | `key` (a reported `.sha256`) | `result` (`ok` \| `bad` \| `nofile` \| `nohash`), `name`; `code` notfound, changed, notsum, toolarge, unreadable |
 | `mediaServers` | `full`? | `servers`: [{id, name, vendor, model}] (0.12.0) |
 | `mediaBrowse` | `server`, `object`? ("0" = top), `start`?, `count`? (1..500) | `total`, `folders`: [{id, name, count?}], `songs`: [{key, title, artist?, album?, track?, duration?, mime, size?, art? (a key)}]; `code` notfound, unreachable, other |
 | `mediaRead` | `key`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length`; `code` notfound, norange, unreachable, other |
@@ -570,15 +624,15 @@ answer repeats the `id` and has `ok` (and `error` when false). Events have
 | `jobStart` | `action`, `inputs`: [{name, size}] (1..16, the job's file types, 1 byte..4 GB), `options`? | `job`, `chunk`; then `ORU1` blocks, events `jobPut` {job, input, received}; when every input is in, `jobProgress` {job, step, pct?}, then `jobDone` {job, outputs: [{name, size}], clean? (`pdf-check`)} or `jobError` {job, code, error}; `code` notool, options, upload, cancelled, nostart, timeout, failed |
 | `jobRead` | `job`, `output`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length` |
 | `jobCancel` / `jobClose` | `job` | close also deletes the job's folder |
-| `nearby` | | `state` (`off` \| `on` \| `busy`), `alias`, `folder`, `devices`, `received` (0.19.0) |
+| `nearby` | | `state` (`off` \| `on` \| `busy`), `alias`, `folder`, `devices`, `received` (0.20.0) |
 | `nearbySet` | `on` | `state`; `code` busy (port 53317 is held), other |
 | `nearbyDevices` | `full`? | `state`, `devices`: [{id, alias, model, type (`mobile` \| `desktop` \| `web` \| `headless` \| `server`), secure, seen}] |
 | `nearbyAnswer` | `ask`, `accept` | the answer to a `nearbyAsk`; `accept: false` on a transfer already coming stops it; `code` gone |
 | `nearbyRead` | `key`, `offset`?, `length`? (1..4194304) | an `ORF1` block, then `size`, `offset`, `length`; `code` notfound, changed, unreadable |
 | `nearbySend` | `device`, `files`: [{name, size (≤ 4 GB), type?}] (1..1000), `pin`? | `send`, `chunk`; then `nearbySendState` {send, state (`accepted` \| `declined` \| `failed` \| `done`), files? (indexes it took), code?}; `ORN1` blocks; `nearbyPut` {send, file, received}, `nearbySent` {send, file, ok, code?}, `nearbySendDone` {send, sent, failed: [{file, code}]}; `code` off, notfound, busy, bad |
 | `nearbyCancel` | `send` | `cancelled` (the device hears `cancel`) |
-Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), tools (0.18.0), nearby (0.19.0)} on connect, `scanning`,
-`nearbyAsk` {ask, from {alias, model, type}, files (first 200: name, size, type), count, total}, `nearbyProgress` {ask, name, received, size}, `nearbyFile` {ask, file}, `nearbyDone` {ask, received, failed}, `nearbyCancelled` {ask, reason (`timeout` \| `sender` \| `here`)} (0.19.0, to every paired page),
+Events: `hello` {app, version, editors, scanner (0.9.0), cast (0.10.0), watch (0.11.0), media and cd (0.12.0), presets (0.13.0), tools (0.18.0), files (0.19.1), nearby (0.20.0)} on connect, `scanning`,
+`nearbyAsk` {ask, from {alias, model, type}, files (first 200: name, size, type), count, total}, `nearbyProgress` {ask, name, received, size}, `nearbyFile` {ask, file}, `nearbyDone` {ask, received, failed}, `nearbyCancelled` {ask, reason (`timeout` \| `sender` \| `here`)} (0.20.0, to every paired page),
 `fileNew` {file} (a new file in a watched folder, as in `watched`),
 `editorClosed`, `renderError` {h, seq, error}, `levels` {peaks (one per
 input channel), running, pos, live? {h, on, peak, slow, failed}}, `audioError` {offset, error} for a bad
@@ -597,7 +651,7 @@ A watched file is read in blocks:
 "ORF1" | u32 offset | u32 length | length bytes
 ```
 
-A file to send goes in blocks, in order, file by file (0.19.0):
+A file to send goes in blocks, in order, file by file (0.20.0):
 
 ```
 "ORN1" | u32 send | u32 file | u32 offset | bytes
@@ -704,6 +758,19 @@ blocks, a cover too, a server that ignores `Range` gives its start and then
 disc (`--test-cd`): its table of contents, a track from inside a sector, the
 end of a track, and drive names that are not drives are refused. Real
 drives (Windows and Linux ioctls) are tested by hand.
+`tests/files.test.js` (0.19.1) starts a bridge watching a Downloads and a
+Documents folder: a reported file moves into a folder below (made when
+missing) and a taken name becomes "(2)" with the other file untouched; a
+copy is whole, keeps the time, leaves the original and is not reported in
+the watched folder it lands in; undo puts a move back once, not as news,
+refuses a file changed after the move and takes the next free name; copies
+are not undone; other folders, `..`, hidden names, a link out of the
+folder and a changed file are refused and nothing lands outside; old
+files are listed one level down without the archive's own folder and move
+by name, size and time; `.sha256` checks give ok, bad, nofile and nohash;
+the cap answers `limit` with the time to wait and leaves the file; the
+log survives a restart. Moves to another disk and Windows junctions are
+tested by hand.
 `tests/update.test.js` runs a copy of the bridge against a local stand-in
 for GitHub: older, equal, newer and prerelease tags; an update that replaces
 the copy (Windows: the exe and the ASIO module, the old ones kept as `.old`;
@@ -723,7 +790,7 @@ listed tools. Real tools, winget and Flathub are tested by hand and in orOS
 USB's CI (the archive installs). build.yml also makes the .deb, .rpm and AppImage, installs the .deb and runs
 both. Real cards and keyboards, the bridge's own window and real plugin
 windows are tested by hand.
-`tests/nearby.test.js` (0.19.0) runs a fake LocalSend device (Node: UDP
+`tests/nearby.test.js` (0.20.0) runs a fake LocalSend device (Node: UDP
 announcements, the HTTP routes, and with openssl an HTTPS one with its own
 self-signed certificate plus an impostor that announces another
 fingerprint), reached by unicast (`--nearby-peer`) so no multicast is needed:

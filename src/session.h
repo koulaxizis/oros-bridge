@@ -64,7 +64,7 @@ private:
   std::mutex scanMu_;
   std::thread scanThread_;
   std::atomic<bool> scanCancel_{false}, scanning_{false};
-  // a photo from a camera (0.19.0): its own thread, one at a time
+  // a photo from a camera (0.20.0): its own thread, one at a time
   std::mutex camMu_;
   std::thread camThread_;
   std::atomic<bool> shooting_{false};
@@ -75,7 +75,7 @@ private:
   std::mutex toolMu_;
   std::thread toolThread_;
   std::atomic<bool> toolBusy_{false};
-  // files nearby (0.19.0, LocalSend): asks and received files, and this page's sends
+  // files nearby (0.20.0, LocalSend): asks and received files, and this page's sends
   int nearbyListener_ = 0;
   std::unique_ptr<nearby::Sends> sends_;
 };

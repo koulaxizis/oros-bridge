@@ -1,4 +1,4 @@
-// Files nearby (0.19.0, DESIGN decision 26): LocalSend v2 end to end against
+// Files nearby (0.20.0, DESIGN decision 27): LocalSend v2 end to end against
 // a fake LocalSend device written here (UDP announcements, the HTTP routes,
 // and an HTTPS one with its own self-signed certificate when openssl is
 // there). The bridge announces to the fake by unicast (--nearby-peer), so

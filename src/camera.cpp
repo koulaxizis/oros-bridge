@@ -1,4 +1,4 @@
-// Cameras on a USB cable (0.19.0, DESIGN decision 27). On Linux libgphoto2
+// Cameras on a USB cable (0.20.0, DESIGN decision 28). On Linux libgphoto2
 // (LGPL-2.1) is loaded at run time with dlopen, so the bridge holds no
 // gphoto2 code and builds and runs without it. The few declarations below
 // are written from gphoto2's public C interface (soname libgphoto2.so.6, the

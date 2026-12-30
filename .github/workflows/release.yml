@@ -75,6 +75,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
+            # NO-SILENT-RELEASE: never change the files of a published
+            # release; only a draft (waiting for Chris's Approve) is refreshed.
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != "true" ]; then
+              echo "$TAG is published: its files stay as approved"; exit 0
+            fi
             gh release upload "$TAG" out/* --clobber
           else
             gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "orOS Bridge ${TAG#v}" \
@@ -130,6 +135,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(sed -n 's/^project(oros_bridge VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          # NO-SILENT-RELEASE: a published release keeps the files Chris approved.
+          if [ "$(gh release view "v$v" --json isDraft --jq .isDraft)" != "true" ]; then
+            echo "v$v is published: its files stay as approved"; exit 0
+          fi
           sh packaging/linux/package-all.sh out
           gh release download "v$v" --pattern SHA256SUMS.txt --dir out
           (cd out && sha256sum oros-bridge-linux-x64.* >> SHA256SUMS.txt && cat SHA256SUMS.txt)

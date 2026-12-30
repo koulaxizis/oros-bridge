@@ -1,5 +1,5 @@
 #pragma once
-// Cameras on a USB cable (0.19.0, DESIGN decision 27, orOS TETHER-1): orOS
+// Cameras on a USB cable (0.20.0, DESIGN decision 28, orOS TETHER-1): orOS
 // Photo Lab lists them, reads and sets ISO, aperture and shutter speed, and
 // takes a photo that comes straight into Photo Lab. Linux (and orOS USB):
 // libgphoto2 loaded at run time (dlopen, camera.cpp), so the bridge holds no

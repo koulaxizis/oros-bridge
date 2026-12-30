@@ -1,4 +1,4 @@
-// Cameras (0.19.0, TETHER-1) end to end through a stand-in libgphoto2.so.6
+// Cameras (0.20.0, TETHER-1) end to end through a stand-in libgphoto2.so.6
 // (tests/fake_gphoto2.c, found by LD_LIBRARY_PATH), so no camera is needed
 // and the real dlopen path runs.
 //   OROS_BRIDGE=<oros-bridge> OROS_FAKE_GPHOTO2=<dir of libgphoto2.so.6> node --test tests/camera.test.js

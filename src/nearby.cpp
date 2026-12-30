@@ -1,5 +1,5 @@
-// Files to and from devices nearby (0.19.0): LocalSend v2. See nearby.h and
-// DESIGN.md decision 26.
+// Files to and from devices nearby (0.20.0): LocalSend v2. See nearby.h and
+// DESIGN.md decision 27.
 #include "nearby.h"
 #include <algorithm>
 #include <cctype>

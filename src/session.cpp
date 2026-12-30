@@ -10,6 +10,7 @@
 #include "cd.h"
 #include "media.h"
 #include "editor.h"
+#include "files.h"
 #include "mainloop.h"
 #include "scan.h"
 #include "scanner.h"
@@ -21,7 +22,7 @@ namespace ob {
 Session::Session(Connection& conn, Config& cfg, Pairing& pairing) : conn_(conn), cfg_(cfg), pairing_(pairing) {
   nlohmann::json hello = {{"event", "hello"}, {"app", "oros-bridge"}, {"version", OROS_BRIDGE_VERSION},
                           {"editors", EditorWindow::supported()}, {"scanner", true}, {"cast", true}, {"watch", true},
-                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}, {"nearby", true}, {"camera", true}};
+                          {"media", true}, {"cd", true}, {"presets", true}, {"tools", true}, {"files", true}, {"nearby", true}, {"camera", true}};
   conn_.sendText(hello.dump());
   jobs_ = std::make_unique<tools::Jobs>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
   sends_ = std::make_unique<nearby::Sends>([this](const nlohmann::json& e) { conn_.sendText(e.dump()); });
@@ -173,6 +174,8 @@ nlohmann::json Session::command(const nlohmann::json& m) {
   if (op == "cameras" || op == "cameraSettings" || op == "cameraShoot") return cameraCommand(op, m);
   if (op == "renderers" || op.rfind("cast", 0) == 0 || op == "bluetoothSettings") return castCommand(op, m);
   if (op.rfind("watch", 0) == 0 || op == "fileRead" || op == "print") return watchCommand(op, m);
+  // file rules (0.19.0): move or copy between watched folders, never delete or replace
+  if (op == "fileMove" || op == "fileMoves" || op == "fileUndo" || op == "fileList" || op == "fileCheck") return files::command(op, m);
   if (op.rfind("media", 0) == 0 || op.rfind("cd", 0) == 0) return mediaCommand(op, m);
   if (op.rfind("tool", 0) == 0 || op.rfind("job", 0) == 0) return toolCommand(op, m);
   if (op.rfind("nearby", 0) == 0) return nearbyCommand(op, m);
@@ -673,7 +676,7 @@ nlohmann::json Session::scanCommand(const std::string& op, const nlohmann::json&
   return {{"ok", true}};
 }
 
-// Cameras (0.19.0, TETHER-1): list them, read their settings, take a photo.
+// Cameras (0.20.0, TETHER-1): list them, read their settings, take a photo.
 // A photo comes as "ORC1" frames, then a cameraShot event (or cameraError):
 //   "ORC1" | u32 shot | u32 offset | u32 total | at most 1 MB of the file
 // A copy stays in <Downloads>/orOS Tether. One camera call at a time.
@@ -976,7 +979,7 @@ nlohmann::json Session::toolCommand(const std::string& op, const nlohmann::json&
   return fail("unknown op");
 }
 
-// Files nearby (0.19.0, DESIGN decision 26): LocalSend v2 on the home
+// Files nearby (0.20.0, DESIGN decision 27): LocalSend v2 on the home
 // network. A page turns it on or off, lists the devices heard, answers
 // each transfer that comes in, reads the files that came, and sends files.
 nlohmann::json Session::nearbyCommand(const std::string& op, const nlohmann::json& m) {

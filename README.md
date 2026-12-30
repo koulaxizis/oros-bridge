@@ -159,6 +159,17 @@ Windows and CUPS (`lp`) on Linux. On Linux without the bridge's window (orOS
 Portable, orOS USB) the chooser is zenity, kdialog or yad, if one is
 installed.
 
+### File rules (0.19.1)
+
+orOS Automations can sort files for you: a new file in a watched folder can
+be moved or copied into a watched folder or a folder inside one (Downloads by
+kind, receipts into Documents/Invoices/2026-12, screenshots by month, a copy
+of each new render into Music). The bridge never deletes or replaces a file:
+a name that is taken becomes "name (2).ext". Every move and copy is logged,
+and a move can be undone from orOS while the file is still where it was put.
+At most 30 moves and copies a minute. It can also check a downloaded file
+against the `.sha256` next to it.
+
 ### Music from your home network and from CDs (0.12.0)
 
 orOS Music can play the music on a media server in your home (a NAS,
@@ -212,7 +223,7 @@ Windows or from Flathub on Linux; each one has a guide in orOS Help. The
 bridge runs only the jobs it knows (for example "compress this PDF for
 print"), in a folder of its own that it deletes afterwards.
 
-### Files to and from phones and computers nearby (0.19.0)
+### Files to and from phones and computers nearby (0.20.0)
 
 orOS can send files to, and get files from, any phone or computer on the
 same Wi-Fi that runs [LocalSend](https://localsend.org) (Android, iPhone,
@@ -224,7 +235,7 @@ on in orOS (Transfer › Nearby). Then this computer shows up in LocalSend as
 goes to `Downloads/orOS Nearby`, where orOS can take it into Files.
 Windows may ask once whether the bridge may use the private network.
 
-### Take photos with a camera on a cable (0.19.0)
+### Take photos with a camera on a cable (0.20.0)
 
 orOS Photo Lab (`File` › `Take from camera…`) lists the cameras on a USB
 cable, shows their ISO, aperture and shutter speed, takes a photo and opens
@@ -238,7 +249,7 @@ yet.**
 ## Safety
 
 - It listens on `127.0.0.1` only, so other computers cannot reach it. The
-  one exception is files nearby (0.19.0), off until you turn it on: then the
+  one exception is files nearby (0.20.0), off until you turn it on: then the
   bridge also answers LocalSend on the home network (port 53317), only the
   LocalSend routes, only from home network addresses, and every transfer is
   asked in orOS. Sending to a device over HTTPS goes only to the certificate
@@ -259,8 +270,8 @@ yet.**
   written, burned or ejected.
 - Watched folders: only you add a folder, here on this computer. A paired
   page hears about new files in those folders and can read or print only a
-  file the bridge told it about, while it is still the same file directly in
-  a watched folder; links and the folders below are not followed, and
+  file the bridge told it about, while it is still the same file in a
+  watched folder or a folder below it (0.19.0); links are not followed, and
   nothing else on the disk is reachable.
 - Local tools: a page picks one of the bridge's own jobs and its options
   from fixed lists; it never names a program, a path or an argument. Files
